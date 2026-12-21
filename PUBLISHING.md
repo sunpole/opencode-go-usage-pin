@@ -4,7 +4,7 @@
 
 - Public GitHub repository: <https://github.com/sunpole/opencode-go-usage-pin> (`main`, MIT License).
 - Releases/tags: `v1.0.2` and `v1.0.3` (versions 1.0.0–1.0.1 are documented in `CHANGELOG.md`; they predate the Git history and are not separately tagged).
-- npm package: [`opencode-go-usage-pin@1.0.3`](https://www.npmjs.com/package/opencode-go-usage-pin) (public, `latest` after the owner runs the 2FA `npm publish`; `1.0.2` was the first published version).
+- npm package: [`opencode-go-usage-pin@1.0.3`](https://www.npmjs.com/package/opencode-go-usage-pin) (public, `latest`; `1.0.2` was the first published version, `1.0.3` is the current release, installed and verified in a clean isolated profile).
 - Install with an `opencode` CLI 2.6.6+: `opencode plugin add opencode-go-usage-pin@1.0.3` (npm) or `opencode plugin add github:sunpole/opencode-go-usage-pin` (GitHub).
 - Local install scripts: `scripts/install.ps1` (Windows) and `scripts/install.sh` (macOS/Linux) for any OpenCode Desktop 2.6.x.
 - The npm 1.0.2 package was installed and loaded in a clean isolated profile via the bundled CLI 2.6.6.
