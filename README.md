@@ -2,7 +2,7 @@
 
 **An unofficial GUI plugin for the OpenCode Desktop shell** — keeps OpenCode Go usage limits visible in a pinned top bar (GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6). OpenCode Desktop itself is developed by the OpenCode team ([opencode.ai](https://opencode.ai)); this plugin is not affiliated with or endorsed by it.
 
-**Status:** public repository, version 1.0.2, MIT License. Published on npm as [`opencode-go-usage-pin@1.0.2`](https://www.npmjs.com/package/opencode-go-usage-pin). Automated tests: 14/14 pass (`npm test`). Real-world stability observation (24–48 hours) and duplicate-notification behavior across two simultaneous windows have not yet been confirmed.
+**Status:** public repository, version 1.0.3, MIT License. Published on npm as [`opencode-go-usage-pin@1.0.3`](https://www.npmjs.com/package/opencode-go-usage-pin). Automated tests: 14/14 pass (`npm test`). Real-world stability observation (24–48 hours) and duplicate-notification behavior across two simultaneous windows have not yet been confirmed.
 
 ## Quick start
 
@@ -11,11 +11,11 @@
 Requires OpenCode Desktop 2.6.6+ and its bundled CLI (`opencode` 2.6.6+), an OpenCode Go account, and an active connection to the OpenCode server:
 
 ```sh
-opencode plugin add opencode-go-usage-pin@1.0.2     # from npm
+opencode plugin add opencode-go-usage-pin@1.0.3     # from npm
 opencode plugin add github:sunpole/opencode-go-usage-pin   # or directly from GitHub
 ```
 
-Pin a GitHub release: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.2`.
+Pin a GitHub release: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.3`.
 
 OpenCode Desktop may ask you to approve the plugin. Review the requested capabilities before enabling it; the plugin does not declare privileged capabilities in its manifest. Manage or reload it under **Settings → Extensions → Plugins**.
 
@@ -75,6 +75,8 @@ npm test
 
 The 14 tests cover parsing and validation, threshold notifications, reset behavior, changing `resetsAt`, `limited: true`, single-flight requests, disposal, adaptive polling, workspace changes, restart-state compatibility, and presentation data. They do not replace testing against the live API.
 
+Versioning: `package.json` is the single source of truth. After adding a `CHANGELOG.md` section and changing `version`, run `npm run version:sync` — it updates `gui/plugin.toml` and the version references in this README. `npm test` runs `npm run version:check` first and fails if `package.json`, `gui/plugin.toml`, `CHANGELOG.md`, and `README.md` disagree; `prepublishOnly` runs `npm test` before `npm publish`.
+
 ## Known validation limits
 
 - The real API has only been sampled during development; 24–48 hours of ordinary use is still needed before calling this stable.
@@ -94,14 +96,14 @@ The 14 tests cover parsing and validation, threshold notifications, reset behavi
 
 Небольшой GUI-плагин для оболочки **OpenCode Desktop**: закреплённая верхняя панель лимитов OpenCode Go. OpenCode Desktop развивает команда OpenCode ([opencode.ai](https://opencode.ai)); это неофициальный общественный плагин, не связанный с командой OpenCode и не одобренный ею.
 
-**Состояние:** публичный репозиторий, версия 1.0.2, лицензия MIT. Пакет опубликован в npm: [`opencode-go-usage-pin@1.0.2`](https://www.npmjs.com/package/opencode-go-usage-pin). Автотесты: 14/14 проходят (`npm test`). Перед заявлением о стабильности ещё нужны 24–48 часов обычной эксплуатации и проверка уведомлений в двух одновременно открытых окнах.
+**Состояние:** публичный репозиторий, версия 1.0.3, лицензия MIT. Пакет опубликован в npm: [`opencode-go-usage-pin@1.0.3`](https://www.npmjs.com/package/opencode-go-usage-pin). Автотесты: 14/14 проходят (`npm test`). Перед заявлением о стабильности ещё нужны 24–48 часов обычной эксплуатации и проверка уведомлений в двух одновременно открытых окнах.
 
 ## Быстрая установка
 
 **Из npm (рекомендуется, нужен CLI OpenCode 2.6.6+):**
 
 ```sh
-opencode plugin add opencode-go-usage-pin@1.0.2
+opencode plugin add opencode-go-usage-pin@1.0.3
 ```
 
 **Из GitHub (нужен CLI OpenCode 2.6.6+):**
@@ -110,7 +112,7 @@ opencode plugin add opencode-go-usage-pin@1.0.2
 opencode plugin add github:sunpole/opencode-go-usage-pin
 ```
 
-Закрепить версию: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.2`.
+Закрепить версию: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.3`.
 
 **Локально (любой OpenCode Desktop 2.6.x):** склонируйте репозиторий и запустите `./scripts/install.ps1` (Windows) или `sh scripts/install.sh` (macOS/Linux). Скрипт копирует плагин в `~/.config/opencode/plugins/go-usage-pin`, откуда OpenCode Desktop подхватывает его автоматически. Удаление: `-Uninstall` / `--uninstall`.
 
@@ -140,4 +142,5 @@ opencode plugin add github:sunpole/opencode-go-usage-pin
 - Как помочь проекту и что нужно для PR — [CONTRIBUTING.md](CONTRIBUTING.md); [Code of Conduct](CODE_OF_CONDUCT.md); [SECURITY.md](SECURITY.md); чек-лист релиза — [PUBLISHING.md](PUBLISHING.md).
 - Разработка велась с помощью ИИ: **DeepSeek V4.1 Flash 1214 (Max)** (`deepseek-v4.1-flash`, reasoning effort `max`) — см. [CREDITS.md](CREDITS.md).
 - Лицензия: [MIT](LICENSE). Сопровождающий: [@sunpole](https://github.com/sunpole).
-- Пакет опубликован в npm: [`opencode-go-usage-pin@1.0.2`](https://www.npmjs.com/package/opencode-go-usage-pin).
+- Пакет опубликован в npm: [`opencode-go-usage-pin@1.0.3`](https://www.npmjs.com/package/opencode-go-usage-pin).
+- Версии: единственный источник — `package.json`; `npm run version:sync` обновляет `gui/plugin.toml` и ссылки в README, `npm test` проверяет согласованность (подробнее — в [CONTRIBUTING.md](CONTRIBUTING.md)).

@@ -2,6 +2,12 @@
 
 > Разработка велась с помощью ИИ: **DeepSeek V4.1 Flash 1214 (Max)** (`deepseek-v4.1-flash`, reasoning effort `max`). Подробнее — в [CREDITS.md](CREDITS.md).
 
+## 1.0.3 — 2026-12-22
+
+- **Единый источник версии — `package.json`.** Добавлен `scripts/sync-version.mjs`: `npm run version:sync` проверяет раздел `CHANGELOG.md` и синхронизирует `gui/plugin.toml` и ссылки на версию в `README.md`; `npm run version:check` (входит в `npm test` и `prepublishOnly`) блокирует публикацию при расхождении версий.
+- **Актуальный README в npm-пакете.** README внутри опубликованного `1.0.2` ещё утверждал, что npm-пакет не опубликован; в `1.0.3` README исправлен и содержит установку из npm.
+- Документация: порядок выпуска версии описан в `CONTRIBUTING.md` и `PUBLISHING.md`.
+
 ## 1.0.2 — 2026-12-21
 
 Точечные исправления надёжности без изменения интерфейса, архитектуры и формата настроек.
