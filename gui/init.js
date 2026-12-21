@@ -1,0 +1,1054 @@
+// Go Usage Pin: a pinned OpenCode Go limits bar (5h / weekly / monthly), with
+// hide/restore and notifications whenever usage crosses a 10% threshold.
+
+const plugin = require("@opencode/plugin");
+const ui = require("@opencode/ui");
+
+const WINDOWS = [
+  { key: "rolling", nameKey: "meter.rolling", shortKey: "meter.rolling.short", alertKey: "alert.limit.rolling" },
+  { key: "weekly", nameKey: "meter.weekly", shortKey: "meter.weekly.short", alertKey: "alert.limit.weekly" },
+  { key: "monthly", nameKey: "meter.monthly", shortKey: "meter.monthly.short", alertKey: "alert.limit.monthly" },
+];
+
+const REFRESH_SECONDS = 60;
+const FAST_REFRESH_SECONDS = 30;
+const HIDDEN_REFRESH_SECONDS = 300;
+const REQUEST_TIMEOUT_S = 15;
+
+module.exports = plugin.defineWindow((ctx) => {
+  const I18n = ctx.GetService("I18n");
+  const Server = ctx.GetService("Server");
+  const Composer = ctx.GetService("Composer");
+  const Store = ctx.GetService("Store");
+  const Toast = ctx.GetService("Toast");
+  const Notifications = ctx.GetService("Notifications");
+  const Dialog = ctx.GetService("Dialog");
+  const Commands = ctx.GetService("Commands");
+  const Theme = ctx.GetService("Theme");
+  const App = ctx.GetService("App");
+  const System = ctx.GetService("System");
+
+  const visible = Store.Value("visible", true);
+  const alertsEnabled = Store.Value("alertsEnabled", true);
+  const alerts = Store.Value("alerts", {});
+  const changed = ctx.CreateSignal();
+
+  const state = {
+    info: null,
+    signedOut: false,
+    error: "",
+    loading: false,
+    updatedAt: 0,
+  };
+
+  let inFlight = false;
+  let pendingManual = false;
+  let pollHandle = null;
+  let disposed = false;
+  let consecutiveErrors = 0;
+  let windowShown = true;
+
+  // ---------- helpers ----------
+
+  function now() {
+    return System.Now();
+  }
+
+  function money(value) {
+    const n = Number(value) || 0;
+    const s = Math.abs(n - Math.round(n)) < 0.005 ? String(Math.round(n)) : n.toFixed(2);
+    return "$" + s;
+  }
+
+  function percentText(value) {
+    return Math.round(Number(value) || 0) + "%";
+  }
+
+  function clampPercent(value) {
+    return Math.max(0, Math.min(100, Number(value) || 0));
+  }
+
+  function durationText(ms) {
+    const mins = Math.max(1, Math.floor(ms / 60000));
+    if (mins >= 1440) {
+      return I18n.T("time.daysHours", { days: Math.floor(mins / 1440), hours: Math.floor((mins % 1440) / 60) });
+    }
+    if (mins >= 60) {
+      return I18n.T("time.hoursMinutes", { hours: Math.floor(mins / 60), minutes: mins % 60 });
+    }
+    return I18n.T("time.minutes", { minutes: mins });
+  }
+
+  // "через 2 ч 5 мин" / "меньше чем через минуту" / "уже скоро"
+  function untilText(ms) {
+    if (!(ms > 0)) return I18n.T("time.due");
+    if (ms < 60000) return I18n.T("time.underMinute");
+    return I18n.T("time.in", { duration: durationText(ms) });
+  }
+
+  function isHttpUrl(value) {
+    return typeof value === "string" && /^https?:\/\//i.test(value.trim());
+  }
+
+  function meterTone(m) {
+    if (!m) return "neutral";
+    if (m.limited || m.percent >= 100) return "danger";
+    if (m.percent >= 80) return "warning";
+    return "accent";
+  }
+
+  function meterInk(m) {
+    return m && (m.limited || m.percent >= 100) ? "status-danger" : "text-chrome";
+  }
+
+  function triggerChange() {
+    if (!disposed) changed.Fire();
+  }
+
+  // ---------- fetching ----------
+
+  function pickDirectory() {
+    try {
+      const dir = Composer.Directory();
+      return typeof dir === "string" && dir ? dir : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function usagePath() {
+    const dir = pickDirectory();
+    return dir
+      ? "/api/experimental/usage/limits?location%5Bdirectory%5D=" + Server.EncodeUri(dir)
+      : "/api/experimental/usage/limits";
+  }
+
+  function parseMeter(m) {
+    if (!m || typeof m !== "object") return null;
+    if (typeof m.percent !== "number" || !Number.isFinite(m.percent)) return null;
+    if (m.percent < 0 || m.percent > 100) return null;
+    if (typeof m.resetsAt !== "number" || !Number.isFinite(m.resetsAt) || m.resetsAt <= 0) return null;
+    return {
+      percent: m.percent,
+      limited: m.limited === true,
+      resetsAt: Math.floor(m.resetsAt),
+    };
+  }
+
+  function parseInfo(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const v = raw.workspace == null && raw.data && typeof raw.data === "object" ? raw.data : raw;
+    const w = v.workspace;
+    if (!w || typeof w !== "object") return null;
+
+    let go = null;
+    if (v.go != null) {
+      if (typeof v.go !== "object") return null;
+      const rolling = parseMeter(v.go.rolling);
+      const weekly = parseMeter(v.go.weekly);
+      const monthly = parseMeter(v.go.monthly);
+      // A present but malformed "go" section is a broken payload, not "no Go plan".
+      if (!rolling || !weekly || !monthly) return null;
+      go = { rolling, weekly, monthly };
+    }
+
+    const budgets = [];
+    if (Array.isArray(v.budgets)) {
+      for (const b of v.budgets) {
+        if (!b || typeof b !== "object") continue;
+        if (typeof b.limit !== "number" || !Number.isFinite(b.limit) || b.limit < 0) continue;
+        if (typeof b.spent !== "number" || !Number.isFinite(b.spent) || b.spent < 0) continue;
+        if (typeof b.resetsAt !== "number" || !Number.isFinite(b.resetsAt) || b.resetsAt <= 0) continue;
+        budgets.push({
+          limit: b.limit,
+          spent: b.spent,
+          resetsAt: Math.floor(b.resetsAt),
+          picked: b.picked === true,
+          shared: b.shared === true,
+        });
+      }
+    }
+
+    const rawUrl = typeof w.usageURL === "string" ? w.usageURL : typeof w.usageUrl === "string" ? w.usageUrl : "";
+    const name = typeof w.name === "string" ? w.name : "";
+    const workspaceId = typeof w.id === "string" && w.id ? w.id : name || "default";
+
+    return {
+      workspace: {
+        id: workspaceId,
+        name,
+        usageUrl: isHttpUrl(rawUrl) ? rawUrl.trim() : "",
+      },
+      go,
+      budgets,
+    };
+  }
+
+  function primaryBudget(info) {
+    if (!info || !Array.isArray(info.budgets) || info.budgets.length === 0) return null;
+    return info.budgets.find((b) => b.picked) || info.budgets[0];
+  }
+
+  function isSignedOutResponse(res) {
+    if (!res || !res.ok) return false;
+    const text = typeof res.text === "string" ? res.text.trim() : "";
+    if (text === "null") return true;
+    if (res.json && typeof res.json === "object" && res.json.workspace == null && res.json.data == null) {
+      return /"data"\s*:\s*null/.test(text);
+    }
+    return false;
+  }
+
+  function fetchUsage(manual) {
+    if (disposed) return;
+    if (manual) {
+      state.loading = true;
+      triggerChange();
+    }
+    if (inFlight) {
+      if (manual) pendingManual = true;
+      return;
+    }
+    inFlight = true;
+    task.spawn(async () => {
+      let nextInfo = null;
+      let nextSignedOut = false;
+      let nextError = "";
+      let ok = false;
+      let stamp = 0;
+
+      try {
+        if (!Server.IsLive()) {
+          nextError = I18n.T("error.offline");
+        } else {
+          const res = await Server.RequestAsync("GET", usagePath(), null, { timeout: REQUEST_TIMEOUT_S });
+          if (res && res.ok) {
+            if (isSignedOutResponse(res)) {
+              nextSignedOut = true;
+            } else {
+              const parsed = parseInfo(res.json);
+              if (parsed) {
+                nextInfo = parsed;
+                ok = true;
+                stamp = now();
+              } else {
+                nextError = I18n.T("error.parse");
+              }
+            }
+          } else {
+            nextError = res && typeof res.error === "string" && res.error ? res.error : I18n.T("error.request");
+          }
+        }
+      } catch (e) {
+        nextError = e && e.message ? String(e.message) : I18n.T("error.request");
+      }
+
+      inFlight = false;
+      if (disposed) return;
+
+      state.loading = false;
+      if (ok) {
+        consecutiveErrors = 0;
+        state.info = nextInfo;
+        state.signedOut = false;
+        state.error = "";
+        state.updatedAt = stamp;
+        processAlerts(nextInfo);
+      } else if (nextSignedOut) {
+        consecutiveErrors = 0;
+        state.info = null;
+        state.signedOut = true;
+        state.error = "";
+      } else {
+        consecutiveErrors = Math.min(consecutiveErrors + 1, 8);
+        state.error = nextError || I18n.T("error.request");
+      }
+
+      if (disposed) return;
+
+      if (pendingManual) {
+        pendingManual = false;
+        fetchUsage(true);
+        return;
+      }
+      triggerChange();
+      schedulePoll();
+    });
+  }
+
+  function pollDelaySeconds() {
+    if (!windowShown) return HIDDEN_REFRESH_SECONDS;
+    if (consecutiveErrors > 0) {
+      const backoff = REFRESH_SECONDS * Math.pow(2, Math.min(consecutiveErrors, 3));
+      return Math.min(HIDDEN_REFRESH_SECONDS, backoff);
+    }
+    const info = state.info;
+    if (info && info.go) {
+      const top = Math.max(info.go.rolling.percent, info.go.weekly.percent, info.go.monthly.percent);
+      if (top >= 90 || info.go.rolling.limited || info.go.weekly.limited || info.go.monthly.limited) {
+        return FAST_REFRESH_SECONDS;
+      }
+    }
+    return REFRESH_SECONDS;
+  }
+
+  function schedulePoll() {
+    if (disposed) return;
+    if (pollHandle != null) {
+      try {
+        task.cancel(pollHandle);
+      } catch {
+        // already settled
+      }
+      pollHandle = null;
+    }
+    const delay = pollDelaySeconds();
+    pollHandle = task.delay(delay, () => {
+      pollHandle = null;
+      if (disposed) return;
+      fetchUsage(false);
+    });
+  }
+
+  // ---------- 10% threshold alerts ----------
+
+  function thresholdStep(percent) {
+    const p = Number(percent) || 0;
+    if (p < 10) return 0;
+    return Math.min(100, Math.floor(p / 10) * 10);
+  }
+
+  function fireAlert(w, ev) {
+    if (disposed) return;
+    const percent = percentText(ev.percent);
+    const limitName = I18n.T(w.alertKey);
+    const resetText = I18n.T("alert.reset", { when: untilText(ev.resetsAt - now()) });
+    const exhausted = ev.exhausted === true || (ev.limited && ev.step >= 100);
+
+    let title;
+    let body;
+    if (exhausted) {
+      title = I18n.T("alert.titleExhausted", { limit: limitName });
+      body = I18n.T("alert.body", { percent, reason: I18n.T("alert.exhausted"), reset: resetText });
+    } else {
+      title = I18n.T("alert.title", { limit: limitName, percent });
+      const thresholds = [];
+      for (let s = ev.prev + 10; s <= ev.step; s += 10) thresholds.push(String(s));
+      const reason =
+        thresholds.length === 1
+          ? I18n.T("alert.thresholdOne", { threshold: thresholds[0] })
+          : I18n.T("alert.thresholdMany", { thresholds: thresholds.join(", ") });
+      body = I18n.T("alert.body", { percent, reason, reset: resetText });
+    }
+
+    try {
+      Toast.Show({
+        title,
+        description: body,
+        variant: "default",
+        icon: exhausted ? "warning" : "info",
+        duration: 10,
+        actions: [{ label: I18n.T("action.details"), run: () => openUsage() }],
+      });
+    } catch {
+      // toast is best-effort
+    }
+
+    try {
+      Notifications.Notify({
+        id: "go-usage-pin:" + (ev.workspaceId || "default") + ":" + w.key + ":" + ev.step + ":" + ev.resetsAt,
+        title,
+        body,
+        sound: true,
+        onClick: () => openUsage(),
+      });
+    } catch {
+      // system notifications follow user settings and may be unavailable
+    }
+  }
+
+  function processAlerts(info) {
+    if (disposed || !info || !info.go) return;
+    const workspaceId = info.workspace.id || "default";
+    const current = alerts.Get();
+    const sameWorkspace =
+      current &&
+      typeof current === "object" &&
+      current.workspaceId === workspaceId &&
+      current.windows &&
+      typeof current.windows === "object";
+    const base = sameWorkspace ? current.windows : {};
+    const next = { workspaceId, windows: {} };
+    let dirty = !sameWorkspace;
+    const enabled = alertsEnabled.Get() !== false;
+    const pending = [];
+
+    for (const w of WINDOWS) {
+      const m = info.go[w.key];
+      if (!m) continue;
+      const step = thresholdStep(m.percent);
+      const rec = base[w.key];
+      const evBase = {
+        step,
+        percent: m.percent,
+        limited: m.limited,
+        resetsAt: m.resetsAt,
+        workspaceId,
+      };
+
+      if (
+        !rec ||
+        typeof rec !== "object" ||
+        typeof rec.step !== "number" ||
+        typeof rec.reset !== "number" ||
+        typeof rec.lastPercent !== "number"
+      ) {
+        // First run for this workspace/window: remember the current step silently.
+        next.windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: m.limited };
+        dirty = true;
+        continue;
+      }
+
+      const wasLimited = rec.limited === true;
+      const newlyLimited = m.limited && !wasLimited;
+      const resetChanged = rec.reset !== m.resetsAt;
+      const dropped = m.percent < rec.lastPercent || step < rec.step;
+
+      // A moved reset time together with falling usage is a new cycle/window or a
+      // rolling decrease: rebaseline silently, never alert from the transition itself.
+      // A moved reset time while usage keeps growing is treated as jitter, so rising
+      // thresholds are still reported even if resetsAt keeps changing.
+      if (resetChanged && dropped) {
+        next.windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: m.limited };
+        dirty = true;
+        if (newlyLimited) pending.push({ w, ev: { ...evBase, prev: rec.step, exhausted: true } });
+        continue;
+      }
+
+      // Becoming limited is one alert regardless of percent or a simultaneous threshold
+      // crossing; it replaces the threshold alert for this update so nothing duplicates.
+      if (newlyLimited) {
+        next.windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: true };
+        dirty = true;
+        pending.push({ w, ev: { ...evBase, prev: rec.step, exhausted: true } });
+        continue;
+      }
+
+      // Threshold alerts only while the server has not marked the limit as reached.
+      if (!m.limited && step > rec.step) {
+        next.windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: false };
+        dirty = true;
+        pending.push({ w, ev: { ...evBase, prev: rec.step, exhausted: false } });
+        continue;
+      }
+
+      // No alert: keep the high-water step within the cycle (so noise or recovery does
+      // not re-alert the same threshold), follow metric changes and reset jitter.
+      const keepStep = Math.max(rec.step, step);
+      const nextRecord = {
+        step: keepStep,
+        reset: m.resetsAt,
+        lastPercent: m.percent,
+        limited: m.limited,
+      };
+      if (
+        nextRecord.step !== rec.step ||
+        nextRecord.reset !== rec.reset ||
+        nextRecord.lastPercent !== rec.lastPercent ||
+        nextRecord.limited !== wasLimited
+      ) {
+        next.windows[w.key] = nextRecord;
+        dirty = true;
+      } else {
+        next.windows[w.key] = rec;
+      }
+    }
+
+    if (dirty) alerts.Set(next);
+    if (enabled) {
+      for (const item of pending) fireAlert(item.w, item.ev);
+    }
+  }
+
+  // ---------- actions ----------
+
+  function openUsage() {
+    fetchUsage(true);
+    let opened = false;
+    try {
+      opened = Commands.Run("usage.view") === true;
+    } catch {
+      opened = false;
+    }
+    if (!opened) Dialog.Open("details");
+  }
+
+  function toggleVisible() {
+    visible.Set(!visible.Get());
+    triggerChange();
+  }
+
+  function restoreBar() {
+    if (!visible.Get()) visible.Set(true);
+    if (!state.info && !state.loading) fetchUsage(false);
+    triggerChange();
+  }
+
+  // ---------- rendering ----------
+
+  function uiVersion() {
+    const theme = Theme.Current();
+    return (
+      changed.Version() +
+      ":" +
+      visible.Version() +
+      ":" +
+      alertsEnabled.Version() +
+      ":" +
+      theme.id +
+      ":" +
+      theme.scheme +
+      ":" +
+      I18n.Locale().id
+    );
+  }
+
+  function meterTooltipContent(w, m) {
+    return ui.col({ gap: 2, maxW: 300 }, [
+      ui.text(I18n.T(w.nameKey), { size: 12, weight: "semibold", color: "text-strong" }),
+      ui.text(I18n.T("tip.used", { percent: percentText(m.percent), left: percentText(Math.max(0, 100 - m.percent)) }), {
+        size: 12,
+        color: "text-base",
+      }),
+      ui.text(
+        I18n.T("tip.reset", {
+          at: I18n.Date(m.resetsAt, "dateTime"),
+          when: untilText(m.resetsAt - now()),
+        }),
+        { size: 12, color: "text-weak" },
+      ),
+      ui.text(m.limited ? I18n.T("tip.limited") : I18n.T("tip.click"), {
+        size: 11,
+        color: m.limited ? "status-danger" : "text-weaker",
+      }),
+    ]);
+  }
+
+  function meterNode(view, w, m) {
+    const tone = meterTone(m);
+    const trigger = ui.row(
+      {
+        key: "meter-" + w.key,
+        h: 24,
+        px: 6,
+        gap: 6,
+        align: "center",
+        radius: 4,
+        hover: "surface-hover",
+        hoverTransition: "instant",
+        cursor: "pointer",
+        onPress: view.Handler(() => openUsage()),
+      },
+      [
+        ui.text(I18n.T(w.shortKey), { size: 12, color: "text-muted", noWrap: true }),
+        ui.text(percentText(m.percent), {
+          size: 12,
+          weight: "semibold",
+          color: meterInk(m),
+          tabular: true,
+          noWrap: true,
+        }),
+        ui.progressBar({
+          value: clampPercent(m.percent),
+          max: 100,
+          tone,
+          height: 4,
+          w: 64,
+          label: I18n.T(w.nameKey),
+        }),
+      ],
+    );
+    return ui.tooltip({ side: "bottom", align: "start", gap: 6 }, [trigger, meterTooltipContent(w, m)]);
+  }
+
+  function budgetNode(view, budget) {
+    const percent = budget.limit > 0 ? (budget.spent / budget.limit) * 100 : 0;
+    const left = Math.max(0, budget.limit - budget.spent);
+    const tone = percent >= 100 ? "danger" : percent >= 80 ? "warning" : "accent";
+    const trigger = ui.row(
+      {
+        key: "budget",
+        h: 24,
+        px: 6,
+        gap: 6,
+        align: "center",
+        radius: 4,
+        hover: "surface-hover",
+        hoverTransition: "instant",
+        cursor: "pointer",
+        onPress: view.Handler(() => openUsage()),
+      },
+      [
+        ui.text(I18n.T("meter.budget"), { size: 12, color: "text-muted", noWrap: true }),
+        ui.text(money(budget.spent) + " / " + money(budget.limit), {
+          size: 12,
+          weight: "semibold",
+          color: "text-chrome",
+          tabular: true,
+          noWrap: true,
+        }),
+        ui.progressBar({
+          value: clampPercent(percent),
+          max: 100,
+          tone,
+          height: 4,
+          w: 48,
+          label: I18n.T("meter.budget"),
+        }),
+      ],
+    );
+    const tip = ui.col({ gap: 2, maxW: 300 }, [
+      ui.text(I18n.T("meter.budget"), { size: 12, weight: "semibold", color: "text-strong" }),
+      ui.text(I18n.T("tip.budget", { spent: money(budget.spent), limit: money(budget.limit), left: money(left) }), {
+        size: 12,
+        color: "text-base",
+      }),
+      ui.text(
+        I18n.T("tip.reset", {
+          at: I18n.Date(budget.resetsAt, "dateTime"),
+          when: untilText(budget.resetsAt - now()),
+        }),
+        { size: 12, color: "text-weak" },
+      ),
+      ui.text(I18n.T("tip.click"), { size: 11, color: "text-weaker" }),
+    ]);
+    return ui.tooltip({ side: "bottom", align: "start", gap: 6 }, [trigger, tip]);
+  }
+
+  function renderBar(view) {
+    if (!visible.Get()) return null;
+
+    const info = state.info;
+    const version = uiVersion() + ":" + (state.loading ? "1" : "0");
+
+    return view.Memo("go-usage-pin:bar", version, () => {
+      const items = [];
+
+      const brand = ui.row(
+        {
+          key: "brand",
+          h: 24,
+          px: 4,
+          gap: 6,
+          align: "center",
+          radius: 4,
+          hover: "surface-hover",
+          hoverTransition: "instant",
+          cursor: "pointer",
+          onPress: view.Handler(() => openUsage()),
+        },
+        [
+          ui.icon("clock", { size: 14, color: "icon-weak" }),
+          ui.text("OpenCode Go", { size: 12, weight: "semibold", color: "text-chrome", noWrap: true }),
+        ],
+      );
+      items.push(brand);
+
+      if (info && info.go) {
+        for (const w of WINDOWS) items.push(meterNode(view, w, info.go[w.key]));
+        const budget = primaryBudget(info);
+        if (budget) items.push(budgetNode(view, budget));
+      } else if (state.signedOut) {
+        items.push(ui.text(I18n.T("status.signedOut"), { size: 12, color: "text-muted", noWrap: true, truncate: true, shrink: true, minW: 0 }));
+      } else if (state.error) {
+        items.push(ui.text(I18n.T("status.error"), { size: 12, color: "status-danger", noWrap: true, truncate: true, shrink: true, minW: 0 }));
+      } else {
+        items.push(ui.text(I18n.T("status.loading"), { size: 12, color: "text-muted", noWrap: true }));
+      }
+
+      items.push(ui.spacer({ grow: 1 }));
+
+      if (info && !info.go) {
+        items.push(ui.text(I18n.T("status.partial"), { size: 12, color: "text-muted", noWrap: true }));
+      }
+
+      if (state.loading) {
+        items.push(ui.text(I18n.T("status.refreshing"), { size: 11, color: "text-faint", noWrap: true }));
+      } else if (state.updatedAt > 0) {
+        const key = state.error ? "status.stale" : "status.updated";
+        items.push(
+          ui.text(I18n.T(key, { time: I18n.Date(state.updatedAt, "time") }), {
+            size: 11,
+            color: state.error ? "status-danger" : "text-faint",
+            noWrap: true,
+          }),
+        );
+      }
+
+      items.push(
+        ui.iconButton({
+          key: "refresh",
+          icon: "refresh",
+          label: I18n.T("action.refresh"),
+          size: "small",
+          variant: "ghost",
+          onPress: view.Handler(() => fetchUsage(true)),
+        }),
+      );
+      items.push(
+        ui.iconButton({
+          key: "hide",
+          icon: "close",
+          label: I18n.T("action.hide"),
+          size: "small",
+          variant: "ghost",
+          onPress: view.Handler(() => {
+            visible.Set(false);
+            triggerChange();
+          }),
+        }),
+      );
+
+      return ui.frame(
+        {
+          direction: "row",
+          w: "full",
+          h: 34,
+          px: 12,
+          gap: 10,
+          align: "center",
+          fill: "surface-1",
+          border: "border-weak",
+          borderWidth: 1,
+        },
+        items,
+      );
+    });
+  }
+
+  function detailMeter(w, m) {
+    const resetLine = I18n.T("tip.reset", {
+      at: I18n.Date(m.resetsAt, "dateTime"),
+      when: untilText(m.resetsAt - now()),
+    });
+    return ui.col({ w: "full", gap: 8, px: 16, py: 12 }, [
+      ui.row({ w: "full", gap: 12, align: "center", justify: "between" }, [
+        ui.text(I18n.T(w.nameKey), { size: 13, weight: "medium", color: "text-chrome", noWrap: true }),
+        ui.text(percentText(m.percent), {
+          size: 13,
+          weight: "semibold",
+          color: meterInk(m),
+          tabular: true,
+          noWrap: true,
+        }),
+      ]),
+      ui.progressBar({
+        value: clampPercent(m.percent),
+        max: 100,
+        tone: meterTone(m),
+        height: 6,
+        w: "full",
+        label: I18n.T(w.nameKey),
+      }),
+      ui.text(m.limited ? I18n.T("tip.limited") + " · " + resetLine : resetLine, {
+        size: 12,
+        color: m.limited ? "status-danger" : "text-weak",
+      }),
+    ]);
+  }
+
+  function detailBudget(index, b) {
+    const percent = b.limit > 0 ? (b.spent / b.limit) * 100 : 0;
+    const left = Math.max(0, b.limit - b.spent);
+    const label = index === 0 ? I18n.T("meter.budget") : I18n.T("meter.budgetN", { n: index + 1 });
+    const resetLine = I18n.T("details.budgetReset", {
+      at: I18n.Date(b.resetsAt, "dateTime"),
+      when: untilText(b.resetsAt - now()),
+    });
+    return ui.col({ w: "full", gap: 8, p: 16 }, [
+      ui.row({ w: "full", gap: 12, align: "center", justify: "between" }, [
+        ui.text(label, { size: 13, weight: "medium", color: "text-chrome" }),
+        ui.text(money(b.spent) + " / " + money(b.limit), {
+          size: 13,
+          weight: "semibold",
+          color: "text-chrome",
+          tabular: true,
+        }),
+      ]),
+      ui.progressBar({
+        value: clampPercent(percent),
+        max: 100,
+        tone: percent >= 100 ? "danger" : percent >= 80 ? "warning" : "accent",
+        height: 6,
+        w: "full",
+        label,
+      }),
+      ui.text(I18n.T("details.budgetLine", { spent: money(b.spent), limit: money(b.limit), left: money(left) }), {
+        size: 12,
+        color: "text-weak",
+      }),
+      ui.text(resetLine, { size: 12, color: "text-weak" }),
+    ]);
+  }
+
+  function renderDetails(view) {
+    const version = uiVersion() + ":" + (state.loading ? "1" : "0");
+    return view.Memo("go-usage-pin:details", version, () => {
+      const info = state.info;
+      const content = [];
+
+      if (!info) {
+        if (state.signedOut) {
+          content.push(ui.text(I18n.T("status.signedOut"), { size: 13, color: "text-weak" }));
+        } else if (state.error) {
+          content.push(ui.text(state.error, { size: 13, color: "status-danger" }));
+        } else {
+          content.push(ui.text(I18n.T("status.loading"), { size: 13, color: "text-weak" }));
+        }
+      } else {
+        if (info.workspace.name) {
+          content.push(ui.text(I18n.T("details.workspace", { name: info.workspace.name }), { size: 12, color: "text-muted" }));
+        }
+
+        if (info.go) {
+          const meters = [];
+          for (let i = 0; i < WINDOWS.length; i++) {
+            const w = WINDOWS[i];
+            if (i > 0) meters.push(ui.divider({}));
+            meters.push(detailMeter(w, info.go[w.key]));
+          }
+          content.push(
+            ui.col({ w: "full", gap: 8 }, [
+              ui.text(I18n.T("details.goTitle"), { size: 12, color: "text-muted" }),
+              ui.col(
+                {
+                  w: "full",
+                  gap: 0,
+                  fill: "bg-base",
+                  border: "border-weak",
+                  borderWidth: 1,
+                  radius: 8,
+                  clip: 8,
+                },
+                meters,
+              ),
+            ]),
+          );
+        } else {
+          content.push(ui.text(I18n.T("details.noGo"), { size: 13, color: "text-weak" }));
+        }
+
+        if (info.budgets.length > 0) {
+          const blocks = [];
+          for (let i = 0; i < info.budgets.length; i++) {
+            if (i > 0) blocks.push(ui.divider({}));
+            blocks.push(detailBudget(i, info.budgets[i]));
+          }
+          content.push(
+            ui.col({ w: "full", gap: 8 }, [
+              ui.text(I18n.T("details.budgetTitle") + (info.workspace.name ? " · " + info.workspace.name : ""), {
+                size: 12,
+                color: "text-muted",
+              }),
+              ui.col(
+                {
+                  w: "full",
+                  gap: 0,
+                  fill: "bg-base",
+                  border: "border-weak",
+                  borderWidth: 1,
+                  radius: 8,
+                  clip: 8,
+                },
+                blocks,
+              ),
+            ]),
+          );
+        }
+
+        content.push(ui.text(I18n.T("details.alertNote"), { size: 11, color: "text-faint" }));
+        if (state.updatedAt > 0) {
+          content.push(
+            ui.text(I18n.T("details.updated", { time: I18n.Date(state.updatedAt, "dateTime") }), {
+              size: 11,
+              color: "text-faint",
+            }),
+          );
+        }
+        if (!visible.Get()) {
+          content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint" }));
+        }
+      }
+
+      const actions = [
+        ui.button({
+          text: I18n.T("action.refresh"),
+          icon: "refresh",
+          variant: "outline",
+          size: "small",
+          loading: state.loading,
+          onPress: view.Handler(() => fetchUsage(true)),
+        }),
+      ];
+      if (info && isHttpUrl(info.workspace.usageUrl)) {
+        const usageUrl = info.workspace.usageUrl;
+        actions.push(
+          ui.button({
+            text: I18n.T("action.console"),
+            icon: "globe",
+            variant: "ghost",
+            size: "small",
+            onPress: view.Handler(() => {
+              if (isHttpUrl(usageUrl)) System.OpenExternal(usageUrl);
+            }),
+          }),
+        );
+      }
+      actions.push(ui.spacer({ grow: 1 }));
+      actions.push(
+        ui.button({
+          text: visible.Get() ? I18n.T("action.hide") : I18n.T("action.show"),
+          icon: visible.Get() ? "close" : "clock",
+          variant: "ghost",
+          size: "small",
+          onPress: view.Handler(() => {
+            visible.Set(!visible.Get());
+            triggerChange();
+          }),
+        }),
+      );
+      actions.push(
+        ui.button({
+          text: I18n.T("action.close"),
+          variant: "primary",
+          size: "small",
+          onPress: view.Handler(() => Dialog.Close()),
+        }),
+      );
+
+      return ui.col({ w: "full" }, [
+        ui.dialogHeader({
+          title: I18n.T("details.title"),
+          closeLabel: I18n.T("action.close"),
+          wrapTitle: false,
+        }),
+        ui.col({ w: "full", gap: 12, px: 16, pb: 12 }, content),
+        ui.row({ w: "full", gap: 8, align: "center", wrap: true, pad: 16 }, actions),
+      ]);
+    });
+  }
+
+  // ---------- contributions ----------
+
+  ctx.AddSlot({ id: "bar", at: "window.top", order: 0, render: (view) => renderBar(view) });
+
+  function summaryText() {
+    const info = state.info;
+    if (!info || !info.go) return "";
+    return WINDOWS.map((w) => percentText(info.go[w.key].percent)).join("·");
+  }
+
+  ctx.AddTitlebarItem({
+    id: "restore",
+    alwaysInTitlebar: true,
+    show: () => {
+      if (visible.Get()) return null;
+      const summary = summaryText();
+      return {
+        icon: "clock",
+        label: summary ? I18n.T("titlebar.label", { summary }) : I18n.T("titlebar.labelEmpty"),
+        title: I18n.T("titlebar.title"),
+      };
+    },
+    run: () => restoreBar(),
+  });
+
+  try {
+    if (typeof ctx.AddComposerPill === "function") {
+      ctx.AddComposerPill({
+        id: "restore-pill",
+        order: 0,
+        show: () => {
+          if (visible.Get()) return null;
+          const summary = summaryText();
+          return {
+            label: summary ? I18n.T("titlebar.label", { summary }) : I18n.T("titlebar.labelEmpty"),
+            icon: "clock",
+            tone: "accent",
+            title: I18n.T("titlebar.title"),
+          };
+        },
+        run: () => restoreBar(),
+      });
+    }
+  } catch {
+    // older hosts without composer pills still have the titlebar button and /golimits
+  }
+
+  ctx.AddDialog({
+    id: "details",
+    title: I18n.T("details.title"),
+    size: "normal",
+    layer: "standard",
+    radius: 12,
+    render: (view) => renderDetails(view),
+  });
+
+  ctx.AddCommand({
+    id: "toggle",
+    title: I18n.T("command.toggle"),
+    description: I18n.T("command.toggle.description"),
+    keywords: "go limits usage лимиты скрыть показать панель",
+    slash: { name: "golimits" },
+    run: () => toggleVisible(),
+  });
+
+  ctx.AddCommand({
+    id: "refresh",
+    title: I18n.T("command.refresh"),
+    description: I18n.T("command.refresh.description"),
+    keywords: "go limits usage refresh лимиты обновить",
+    run: () => fetchUsage(true),
+  });
+
+  ctx.AddCommand({
+    id: "open",
+    title: I18n.T("command.open"),
+    description: I18n.T("command.open.description"),
+    keywords: "go limits usage details лимиты подробности",
+    run: () => openUsage(),
+  });
+
+  // ---------- lifecycle ----------
+
+  visible.Changed.Connect(() => triggerChange());
+  alertsEnabled.Changed.Connect(() => triggerChange());
+  I18n.Changed.Connect(() => triggerChange());
+  Theme.Changed.Connect(() => triggerChange());
+  Server.Connected.Connect((up) => {
+    if (up) fetchUsage(false);
+  });
+  App.VisibilityChanged.Connect((shown) => {
+    if (disposed) return;
+    windowShown = shown !== false;
+    if (windowShown) fetchUsage(false);
+    schedulePoll();
+  });
+
+  ctx.Disposing.Connect(() => {
+    disposed = true;
+    pendingManual = false;
+    if (pollHandle != null) {
+      try {
+        task.cancel(pollHandle);
+      } catch {
+        // already settled
+      }
+      pollHandle = null;
+    }
+  });
+
+  task.defer(() => {
+    fetchUsage(false);
+  });
+});

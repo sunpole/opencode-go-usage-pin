@@ -1,0 +1,36 @@
+{
+  "name": "opencode-go-usage-pin",
+  "version": "1.0.2",
+  "description": "Pinned OpenCode Go usage limits bar for OpenCode Desktop",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sunpole/opencode-go-usage-pin.git"
+  },
+  "homepage": "https://github.com/sunpole/opencode-go-usage-pin#readme",
+  "bugs": {
+    "url": "https://github.com/sunpole/opencode-go-usage-pin/issues"
+  },
+  "type": "commonjs",
+  "exports": {
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": [
+    "gui",
+    "README.md",
+    "CHANGELOG.md",
+    "test-go-usage-pin.js"
+  ],
+  "scripts": {
+    "test": "node test-go-usage-pin.js"
+  },
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-desktop",
+    "opencode-go",
+    "usage-limits"
+  ]
+}

@@ -1,0 +1,19 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "go-usage-pin"
+name = "Go Usage Pin"
+version = "1.0.2"
+contract = "1.22"
+description = "Pinned OpenCode Go limits bar with 10% threshold notifications"
+entry = "init.js"
+
+[[stores]]
+name = "visible"
+scope = "global"
+
+[[stores]]
+name = "alertsEnabled"
+scope = "global"
+
+[[stores]]
+name = "alerts"
+scope = "global"
