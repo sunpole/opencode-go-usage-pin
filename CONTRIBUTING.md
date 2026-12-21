@@ -1,0 +1,91 @@
+# Contributing to Go Usage Pin
+
+Спасибо за интерес! / Thank you for your interest! Contributions, bug reports, and translations are welcome.
+
+This is an unofficial GUI plugin for the **OpenCode Desktop shell** (GUI plugin contract `1.22`,
+developed against OpenCode Desktop 2.6.6). It is developed with AI assistance — see [CREDITS.md](CREDITS.md).
+
+## Ways to help
+
+- **Bug reports:** use the bug report issue template. Include the OpenCode Desktop version, OS, plugin version/commit,
+  steps to reproduce, expected vs. actual behavior, and screenshots or logs if relevant.
+- **Live testing:** 24–48 hours of ordinary use on the live OpenCode Go usage API, plus a check of threshold
+  notifications across two simultaneous OpenCode windows.
+- **Translations:** keep `gui/locales/en.json` and `gui/locales/ru.json` in sync.
+- **Code and docs:** open an issue first for larger changes so the design can be discussed.
+
+Never post API keys, tokens, private chat contents, usage data that identifies your account, or other secrets in issues
+or pull requests. Redact logs.
+
+## Development
+
+Requirements: Node.js 18+ (for tests only) and OpenCode Desktop 2.6.6+ with an OpenCode Go account for manual checks.
+
+```sh
+git clone https://github.com/sunpole/opencode-go-usage-pin.git
+cd opencode-go-usage-pin
+npm test
+```
+
+There is no build step: `gui/init.js` is a plain CommonJS GUI entrypoint loaded directly by OpenCode Desktop.
+
+### Try your changes locally
+
+Copy the plugin into the OpenCode global plugins folder (the same layout the install scripts use):
+
+```powershell
+# Windows
+./scripts/install.ps1
+```
+
+```sh
+# macOS / Linux
+sh scripts/install.sh
+```
+
+Or run a checkout for one Desktop launch without installing:
+
+```sh
+opencode-desktop --plugin-dir ./gui
+```
+
+Saving files reloads the plugin in place when Desktop runs with `--plugin-hot`.
+Use **Settings → Extensions → Plugins → Reload** otherwise.
+
+## Project layout
+
+| Path | Purpose |
+|---|---|
+| `gui/plugin.toml` | Manifest: id, version, contract `1.22`, stores `visible`, `alertsEnabled`, `alerts` |
+| `gui/init.js` | Window half: pinned limits bar, details popover/dialog, notifications, `/golimits` |
+| `gui/locales/*.json` | UI strings (English and Russian) |
+| `test-go-usage-pin.js` | Deterministic mock regression suite (`npm test`, 14 scenarios) |
+| `scripts/` | Local install/uninstall helpers |
+
+## Guidelines
+
+- Keep `gui/plugin.toml` and `package.json` versions in sync with `CHANGELOG.md`.
+- Keep the plugin dependency-free at runtime (only the GUI API provided by OpenCode Desktop).
+- Do not request new capabilities unless the feature truly needs them; explain why in the PR.
+- The plugin reads `/api/experimental/usage/limits`; treat that endpoint as experimental and keep validation strict —
+  malformed or partial responses must not overwrite the last good data.
+- Preserve compatibility with existing stores (`visible`, `alertsEnabled`, `alerts`). Users must not need to reconfigure
+  after an update.
+- User-facing strings belong in both locale files; new keys must exist in both.
+- Add or update a regression test for every behavior change. `npm test` must pass.
+- Do not commit `node_modules/`, logs, or secrets.
+- Describe the manual checks you performed (Desktop version, what you clicked, what you saw).
+- Commit messages: `Go Usage Pin <version>: <short summary>` for releases, or a clear imperative subject for smaller changes.
+
+## Pull request checklist
+
+- [ ] `npm test` passes.
+- [ ] Version bumped in `package.json`, `gui/plugin.toml`, and `CHANGELOG.md` (for user-visible changes).
+- [ ] Locale keys match in `en.json` and `ru.json`.
+- [ ] Store and alert-state compatibility preserved.
+- [ ] Manual check described (or explicitly not performed, with reason).
+- [ ] No secrets, no unrelated formatting churn.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

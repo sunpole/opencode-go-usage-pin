@@ -1,7 +1,9 @@
 {
   "name": "opencode-go-usage-pin",
   "version": "1.0.2",
-  "description": "Pinned OpenCode Go usage limits bar for OpenCode Desktop",
+  "description": "GUI plugin for the OpenCode Desktop shell: pinned OpenCode Go usage limits bar with threshold notifications",
+  "license": "MIT",
+  "author": "Anton Mahomedov (sunpole) (https://github.com/sunpole)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sunpole/opencode-go-usage-pin.git"
@@ -16,6 +18,9 @@
   },
   "files": [
     "gui",
+    "LICENSE",
+    "CREDITS.md",
+    "CONTRIBUTING.md",
     "README.md",
     "CHANGELOG.md",
     "test-go-usage-pin.js"
@@ -31,6 +36,7 @@
     "opencode-plugin",
     "opencode-desktop",
     "opencode-go",
+    "gui-plugin",
     "usage-limits"
   ]
 }
