@@ -2,19 +2,20 @@
 
 **An unofficial GUI plugin for the OpenCode Desktop shell** — keeps OpenCode Go usage limits visible in a pinned top bar (GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6). OpenCode Desktop itself is developed by the OpenCode team ([opencode.ai](https://opencode.ai)); this plugin is not affiliated with or endorsed by it.
 
-**Status:** public repository, version 1.0.2, MIT License. The npm package is not published yet. Automated tests: 14/14 pass (`npm test`). Real-world stability observation (24–48 hours) and duplicate-notification behavior across two simultaneous windows have not yet been confirmed.
+**Status:** public repository, version 1.0.2, MIT License. Published on npm as [`opencode-go-usage-pin@1.0.2`](https://www.npmjs.com/package/opencode-go-usage-pin). Automated tests: 14/14 pass (`npm test`). Real-world stability observation (24–48 hours) and duplicate-notification behavior across two simultaneous windows have not yet been confirmed.
 
 ## Quick start
 
-### 1. Install from GitHub (recommended)
+### 1. Install from npm or GitHub
 
 Requires OpenCode Desktop 2.6.6+ and its bundled CLI (`opencode` 2.6.6+), an OpenCode Go account, and an active connection to the OpenCode server:
 
 ```sh
-opencode plugin add github:sunpole/opencode-go-usage-pin
+opencode plugin add opencode-go-usage-pin@1.0.2     # from npm
+opencode plugin add github:sunpole/opencode-go-usage-pin   # or directly from GitHub
 ```
 
-To pin a release: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.2`.
+Pin a GitHub release: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.2`.
 
 OpenCode Desktop may ask you to approve the plugin. Review the requested capabilities before enabling it; the plugin does not declare privileged capabilities in its manifest. Manage or reload it under **Settings → Extensions → Plugins**.
 
@@ -85,7 +86,7 @@ The 14 tests cover parsing and validation, threshold notifications, reset behavi
 - **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md); bug reports and feature ideas are welcome via GitHub Issues. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **AI-assisted development:** this plugin was developed with the help of **DeepSeek V4.1 Flash 1214 (Max)** (`deepseek-v4.1-flash`, reasoning effort `max`). See [CREDITS.md](CREDITS.md).
 - **License:** [MIT](LICENSE). Maintainer: [@sunpole](https://github.com/sunpole).
-- **Security:** see [SECURITY.md](SECURITY.md). npm publication checklist: [PUBLISHING.md](PUBLISHING.md).
+- **Security:** see [SECURITY.md](SECURITY.md). Release checklist: [PUBLISHING.md](PUBLISHING.md).
 
 ---
 
@@ -93,11 +94,17 @@ The 14 tests cover parsing and validation, threshold notifications, reset behavi
 
 Небольшой GUI-плагин для оболочки **OpenCode Desktop**: закреплённая верхняя панель лимитов OpenCode Go. OpenCode Desktop развивает команда OpenCode ([opencode.ai](https://opencode.ai)); это неофициальный общественный плагин, не связанный с командой OpenCode и не одобренный ею.
 
-**Состояние:** публичный репозиторий, версия 1.0.2, лицензия MIT. npm-пакет пока не опубликован. Автотесты: 14/14 проходят (`npm test`). Перед заявлением о стабильности ещё нужны 24–48 часов обычной эксплуатации и проверка уведомлений в двух одновременно открытых окнах.
+**Состояние:** публичный репозиторий, версия 1.0.2, лицензия MIT. Пакет опубликован в npm: [`opencode-go-usage-pin@1.0.2`](https://www.npmjs.com/package/opencode-go-usage-pin). Автотесты: 14/14 проходят (`npm test`). Перед заявлением о стабильности ещё нужны 24–48 часов обычной эксплуатации и проверка уведомлений в двух одновременно открытых окнах.
 
 ## Быстрая установка
 
-**Из GitHub (рекомендуется, нужен CLI OpenCode 2.6.6+):**
+**Из npm (рекомендуется, нужен CLI OpenCode 2.6.6+):**
+
+```sh
+opencode plugin add opencode-go-usage-pin@1.0.2
+```
+
+**Из GitHub (нужен CLI OpenCode 2.6.6+):**
 
 ```sh
 opencode plugin add github:sunpole/opencode-go-usage-pin
@@ -130,7 +137,7 @@ opencode plugin add github:sunpole/opencode-go-usage-pin
 
 ## Участие, лицензия, благодарности
 
-- Как помочь проекту и что нужно для PR — [CONTRIBUTING.md](CONTRIBUTING.md); [Code of Conduct](CODE_OF_CONDUCT.md); [SECURITY.md](SECURITY.md); чек-лист публикации в npm — [PUBLISHING.md](PUBLISHING.md).
+- Как помочь проекту и что нужно для PR — [CONTRIBUTING.md](CONTRIBUTING.md); [Code of Conduct](CODE_OF_CONDUCT.md); [SECURITY.md](SECURITY.md); чек-лист релиза — [PUBLISHING.md](PUBLISHING.md).
 - Разработка велась с помощью ИИ: **DeepSeek V4.1 Flash 1214 (Max)** (`deepseek-v4.1-flash`, reasoning effort `max`) — см. [CREDITS.md](CREDITS.md).
 - Лицензия: [MIT](LICENSE). Сопровождающий: [@sunpole](https://github.com/sunpole).
-- npm-пакет пока не опубликован; после публикации установка будет выполняться командой `opencode plugin add opencode-go-usage-pin@1.0.2`.
+- Пакет опубликован в npm: [`opencode-go-usage-pin@1.0.2`](https://www.npmjs.com/package/opencode-go-usage-pin).
