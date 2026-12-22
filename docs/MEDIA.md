@@ -1,6 +1,7 @@
 # Media assets — Go Usage Pin
 
 Already captured and used in README: `docs/assets/go-usage-pin-dark.png` (real OpenCode Desktop 2.6.6, dark theme; top usage bar).
+Social banner captured: `docs/assets/go-usage-pin-social.png` (1280×640 PNG, generated background + exact text; upload in GitHub Settings → Social preview).
 
 These assets are for GitHub README, npm page and social previews. Screenshots/demo GIFs must be captured from the real plugin in OpenCode Desktop 2.6.6; do not generate fake UI screenshots with AI. Hide account names, emails, workspace IDs, personal paths and any unrelated chat text.
 
