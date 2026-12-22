@@ -1,6 +1,6 @@
 # Go Usage Pin
 
-[![npm](https://img.shields.io/npm/v/opencode-go-usage-pin.svg)](https://www.npmjs.com/package/opencode-go-usage-pin) [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![tests](https://img.shields.io/badge/tests-20%2F20-brightgreen)](PUBLISHING.md)
+[![npm](https://img.shields.io/npm/v/opencode-go-usage-pin.svg)](https://www.npmjs.com/package/opencode-go-usage-pin) [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![tests](https://img.shields.io/badge/tests-20%2F20-brightgreen)](PUBLISHING.md) [![Telegram](https://img.shields.io/badge/Telegram-@uNewsLog-26A5E4?logo=telegram&logoColor=white)](https://t.me/uNewsLog)
 
 **An unofficial GUI plugin for the OpenCode Desktop shell** — keeps OpenCode Go usage limits visible in a pinned top bar (GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6). OpenCode Desktop itself is developed by the OpenCode team ([opencode.ai](https://opencode.ai)); this plugin is not affiliated with or endorsed by it.
 
@@ -163,3 +163,16 @@ opencode plugin add github:sunpole/opencode-go-usage-pin
 - Лицензия: [MIT](LICENSE). Сопровождающий: [@sunpole](https://github.com/sunpole).
 - В npm опубликована версия 1.0.4 (`latest`).
 - Версии: единственный источник — `package.json`; `npm run version:sync` обновляет `gui/plugin.toml` и ссылки в README, `npm test` проверяет согласованность (подробнее — в [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+---
+
+## OpenCode plugins by sunpole
+
+| Plugin | What it does |
+|---|---|
+| [Model Health](https://github.com/sunpole/opencode-model-health) | Live model health, prices and availability in an OpenCode Desktop side panel |
+| [Go Usage Pin](https://github.com/sunpole/opencode-go-usage-pin) | Pinned OpenCode Go limits (5h / weekly / monthly) with accurate alerts |
+| [AB Lab](https://github.com/sunpole/opencode-ab-lab) | A/B test OpenCode optimization plugins on your real projects |
+| [Prompt Fixer](https://github.com/sunpole/opencode-prompt-fixer) | Proofreads Russian prompts — typos, keyboard layout, punctuation — before sending |
+
+**Contacts:** GitHub Issues in this repository · Telegram [@uNewsLog](https://t.me/uNewsLog) · Maintainer [@sunpole](https://github.com/sunpole) · [Plugin standard](docs/PLUGIN_STANDARD.md)

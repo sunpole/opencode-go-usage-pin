@@ -99,6 +99,13 @@ Use **Settings → Extensions → Plugins → Reload** otherwise.
 - [ ] Manual check described (or explicitly not performed, with reason).
 - [ ] No secrets, no unrelated formatting churn.
 
+## Contacts and standard
+
+- Questions and ideas: GitHub Issues; Telegram [@uNewsLog](https://t.me/uNewsLog).
+- Security reports: follow [SECURITY.md](SECURITY.md).
+- Maintainer: [@sunpole](https://github.com/sunpole).
+- Presentation/release rules: [docs/PLUGIN_STANDARD.md](docs/PLUGIN_STANDARD.md).
+
 ## License
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
