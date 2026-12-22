@@ -2,7 +2,7 @@
 
 **An unofficial GUI plugin for the OpenCode Desktop shell** — keeps OpenCode Go usage limits visible in a pinned top bar (GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6). OpenCode Desktop itself is developed by the OpenCode team ([opencode.ai](https://opencode.ai)); this plugin is not affiliated with or endorsed by it.
 
-**Status:** public repository, version 1.0.3, MIT License. Published on npm as [`opencode-go-usage-pin@1.0.3`](https://www.npmjs.com/package/opencode-go-usage-pin). Automated tests: 14/14 pass (`npm test`). Real-world stability observation (24–48 hours) and duplicate-notification behavior across two simultaneous windows have not yet been confirmed.
+**Status:** public repository, version 1.0.4, MIT License. npm publication: 1.0.3 is the latest published release; 1.0.4 is prepared and pending publication. Automated tests: 20/20 pass (`npm test`). Real-world stability observation (24–48 hours) and duplicate-notification behavior across two simultaneous windows have not yet been confirmed.
 
 ## Quick start
 
@@ -11,11 +11,11 @@
 Requires OpenCode Desktop 2.6.6+ and its bundled CLI (`opencode` 2.6.6+), an OpenCode Go account, and an active connection to the OpenCode server:
 
 ```sh
-opencode plugin add opencode-go-usage-pin@1.0.3     # from npm
+opencode plugin add opencode-go-usage-pin@1.0.4     # from npm (pending 1.0.4 publication; npm latest is 1.0.3)
 opencode plugin add github:sunpole/opencode-go-usage-pin   # or directly from GitHub
 ```
 
-Pin a GitHub release: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.3`.
+Pin a GitHub release: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.4`.
 
 OpenCode Desktop may ask you to approve the plugin. Review the requested capabilities before enabling it; the plugin does not declare privileged capabilities in its manifest. Manage or reload it under **Settings → Extensions → Plugins**.
 
@@ -47,10 +47,12 @@ opencode-desktop --plugin-dir ./gui
 
 - Pinned rolling 5-hour, weekly, and monthly usage meters, plus the selected OpenCode Console budget.
 - Refresh, details, hide/restore, and the `/golimits` command.
-- Toast and system notifications at each 10% threshold, plus a single notification when the server reports `limited: true`.
+- Toast and system notifications at each 10% threshold, plus a single notification when the server reports `limited: true` (including the first launch if the limit is already exhausted).
+- Per-workspace notification history (A → B → A keeps the alert state of A); weekly/monthly period resets rebaseline silently.
+- The Open Console button opens only `https` links on `opencode.ai` (including subdomains).
 - Russian and English UI strings.
 - Adaptive polling and stale-data/error handling.
-- No new settings format: existing `visible`, `alertsEnabled`, and `alerts` stores are retained.
+- No new settings format: existing `visible`, `alertsEnabled`, and `alerts` stores are retained (legacy single-workspace `alerts` state is migrated automatically).
 
 ## Requirements
 
@@ -73,7 +75,7 @@ The package keeps the plugin as a plain CommonJS GUI entrypoint. To run the dete
 npm test
 ```
 
-The 14 tests cover parsing and validation, threshold notifications, reset behavior, changing `resetsAt`, `limited: true`, single-flight requests, disposal, adaptive polling, workspace changes, restart-state compatibility, and presentation data. They do not replace testing against the live API.
+The 20 tests cover parsing and validation, threshold notifications, reset behavior, changing `resetsAt`, weekly/monthly period resets, `limited: true` including the first run, single-flight requests, disposal, adaptive polling, workspace history (A → B → A), restart-state compatibility, the Console URL allowlist, percent rounding, SDK pinning, and presentation data. They do not replace testing against the live API.
 
 Versioning: `package.json` is the single source of truth. After adding a `CHANGELOG.md` section and changing `version`, run `npm run version:sync` — it updates `gui/plugin.toml` and the version references in this README. `npm test` runs `npm run version:check` first and fails if `package.json`, `gui/plugin.toml`, `CHANGELOG.md`, and `README.md` disagree; `prepublishOnly` runs `npm test` before `npm publish`.
 
@@ -81,6 +83,7 @@ Versioning: `package.json` is the single source of truth. After adding a `CHANGE
 
 - The real API has only been sampled during development; 24–48 hours of ordinary use is still needed before calling this stable.
 - Notification deduplication between two OpenCode windows is not guaranteed by the current shared Store and has not been verified under a simultaneous race.
+- Semantics of a zero-limit budget (`limit: 0` with positive `spent`) have not been confirmed against the live API; the UI currently shows the raw amounts and 0%.
 - The usage endpoint is experimental.
 
 ## Contributing, credits, license
@@ -96,15 +99,17 @@ Versioning: `package.json` is the single source of truth. After adding a `CHANGE
 
 Небольшой GUI-плагин для оболочки **OpenCode Desktop**: закреплённая верхняя панель лимитов OpenCode Go. OpenCode Desktop развивает команда OpenCode ([opencode.ai](https://opencode.ai)); это неофициальный общественный плагин, не связанный с командой OpenCode и не одобренный ею.
 
-**Состояние:** публичный репозиторий, версия 1.0.3, лицензия MIT. Пакет опубликован в npm: [`opencode-go-usage-pin@1.0.3`](https://www.npmjs.com/package/opencode-go-usage-pin). Автотесты: 14/14 проходят (`npm test`). Перед заявлением о стабильности ещё нужны 24–48 часов обычной эксплуатации и проверка уведомлений в двух одновременно открытых окнах.
+**Состояние:** публичный репозиторий, версия 1.0.4, лицензия MIT. В npm опубликована версия 1.0.3; 1.0.4 подготовлена и ждёт публикации. Автотесты: 20/20 проходят (`npm test`). Перед заявлением о стабильности ещё нужны 24–48 часов обычной эксплуатации и проверка уведомлений в двух одновременно открытых окнах.
 
 ## Быстрая установка
 
 **Из npm (рекомендуется, нужен CLI OpenCode 2.6.6+):**
 
 ```sh
-opencode plugin add opencode-go-usage-pin@1.0.3
+opencode plugin add opencode-go-usage-pin@1.0.4
 ```
+
+> 1.0.4 готовится к публикации; в npm `latest` пока 1.0.3.
 
 **Из GitHub (нужен CLI OpenCode 2.6.6+):**
 
@@ -112,7 +117,7 @@ opencode plugin add opencode-go-usage-pin@1.0.3
 opencode plugin add github:sunpole/opencode-go-usage-pin
 ```
 
-Закрепить версию: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.3`.
+Закрепить версию: `opencode plugin add github:sunpole/opencode-go-usage-pin#v1.0.4`.
 
 **Локально (любой OpenCode Desktop 2.6.x):** склонируйте репозиторий и запустите `./scripts/install.ps1` (Windows) или `sh scripts/install.sh` (macOS/Linux). Скрипт копирует плагин в `~/.config/opencode/plugins/go-usage-pin`, откуда OpenCode Desktop подхватывает его автоматически. Удаление: `-Uninstall` / `--uninstall`.
 
@@ -124,10 +129,12 @@ opencode plugin add github:sunpole/opencode-go-usage-pin
 
 - Скользящий лимит за 5 часов, недельный и месячный лимиты, выбранный бюджет OpenCode Console.
 - Обновление, окно подробностей, скрытие/возврат панели и команда `/golimits`.
-- Уведомления на порогах 10% и одно уведомление при `limited: true`.
+- Уведомления на порогах 10% и одно уведомление при `limited: true` (в том числе при первом запуске, если лимит уже исчерпан).
+- История уведомлений отдельно по каждому workspace (A → B → A сохраняет состояние A); новый период недельного/месячного лимита тихо перебазирует порог.
+- Кнопка «Открыть Console» открывает только `https`-ссылки домена `opencode.ai` (включая поддомены).
 - Интерфейс на русском и английском.
 - Адаптивный опрос и сохранение последних корректных данных при ошибках.
-- Совместимость с существующими хранилищами `visible`, `alertsEnabled` и `alerts`.
+- Совместимость с существующими хранилищами `visible`, `alertsEnabled` и `alerts` (старый одиночный формат `alerts` мигрирует автоматически).
 
 ## Требования
 
@@ -135,12 +142,12 @@ opencode plugin add github:sunpole/opencode-go-usage-pin
 
 ## Тесты и ограничения
 
-`npm test` запускает 14 детерминированных мок-тестов. Они не заменяют проверку на реальных ответах API. Долгая эксплуатация и отсутствие гонки уведомлений между двумя окнами пока не подтверждены.
+`npm test` запускает 20 детерминированных мок-тестов. Они не заменяют проверку на реальных ответах API. Долгая эксплуатация и отсутствие гонки уведомлений между двумя окнами пока не подтверждены; семантика нулевого бюджета (`limit: 0` при положительном `spent`) не подтверждена — интерфейс показывает исходные суммы и 0%.
 
 ## Участие, лицензия, благодарности
 
 - Как помочь проекту и что нужно для PR — [CONTRIBUTING.md](CONTRIBUTING.md); [Code of Conduct](CODE_OF_CONDUCT.md); [SECURITY.md](SECURITY.md); чек-лист релиза — [PUBLISHING.md](PUBLISHING.md).
 - Разработка велась с помощью ИИ: **DeepSeek V4.1 Flash 1214 (Max)** (`deepseek-v4.1-flash`, reasoning effort `max`) — см. [CREDITS.md](CREDITS.md).
 - Лицензия: [MIT](LICENSE). Сопровождающий: [@sunpole](https://github.com/sunpole).
-- Пакет опубликован в npm: [`opencode-go-usage-pin@1.0.3`](https://www.npmjs.com/package/opencode-go-usage-pin).
+- В npm опубликована версия 1.0.3; 1.0.4 подготовлена и ждёт публикации.
 - Версии: единственный источник — `package.json`; `npm run version:sync` обновляет `gui/plugin.toml` и ссылки в README, `npm test` проверяет согласованность (подробнее — в [CONTRIBUTING.md](CONTRIBUTING.md)).

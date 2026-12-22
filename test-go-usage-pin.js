@@ -238,6 +238,13 @@ async function run() {
         weekly: { step: 0, reset: BASE_NOW + 6 * 86400 * 1000, lastPercent: 8, limited: false },
         monthly: { step: 40, reset: BASE_NOW + 26 * 86400 * 1000, lastPercent: 40, limited: false },
       },
+      workspaces: {
+        "w:org_test": {
+          rolling: { step: 10, reset: BASE_NOW + 2 * 3600 * 1000, lastPercent: 15, limited: false },
+          weekly: { step: 0, reset: BASE_NOW + 6 * 86400 * 1000, lastPercent: 8, limited: false },
+          monthly: { step: 40, reset: BASE_NOW + 26 * 86400 * 1000, lastPercent: 40, limited: false },
+        },
+      },
     });
     assert.equal(inst.calls.toast.length, 0);
     assert.equal(inst.calls.delayed[inst.calls.delayed.length - 1].seconds, 60);
@@ -567,6 +574,154 @@ async function run() {
     assert.equal(inst.calls.toast.length, 1);
     assert(inst.calls.toast[0].description.includes("порог 50%"));
     console.log("PASS 14 rolling decrease with moved resetsAt");
+  }
+
+  // 15. Weekly/monthly reset change is a new period even when usage grows: silent rebaseline
+  {
+    const resp = (weeklyPct, weeklyReset, monthlyPct, monthlyReset) => makeResponse({ go: {
+      rolling: { percent: 5, limited: false, resetsAt: BASE_NOW + 3600 * 1000 },
+      weekly: { percent: weeklyPct, limited: false, resetsAt: weeklyReset },
+      monthly: { percent: monthlyPct, limited: false, resetsAt: monthlyReset },
+    } });
+    const inst = createInstance({ response: resp(35, BASE_NOW + 6 * 86400 * 1000, 40, BASE_NOW + 26 * 86400 * 1000) });
+    await tick();
+    assert.equal(inst.calls.toast.length, 0);
+    // New weekly/monthly periods started while away; usage is already higher than before.
+    inst.setResponse(resp(72, BASE_NOW + 13 * 86400 * 1000, 64, BASE_NOW + 31 * 86400 * 1000));
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(inst.calls.toast.length, 0, "new weekly/monthly period must rebaseline silently");
+    assert.equal(inst.stores.alerts.windows.weekly.step, 70);
+    assert.equal(inst.stores.alerts.windows.monthly.step, 60);
+    // Same period, usage grows further -> normal threshold alerts.
+    inst.setResponse(resp(81, BASE_NOW + 13 * 86400 * 1000, 71, BASE_NOW + 31 * 86400 * 1000));
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(inst.calls.toast.length, 2, "same-period growth must still alert");
+    assert(inst.calls.toast.some((t) => t.description.includes("порог 80%")));
+    assert(inst.calls.toast.some((t) => t.description.includes("порог 70%")));
+    console.log("PASS 15 weekly/monthly new period with growing usage");
+  }
+
+  // 16. First run with an already exhausted limit fires one exhaustion alert, then stays quiet
+  {
+    const resp = makeResponse({ go: {
+      rolling: { percent: 15, limited: false, resetsAt: BASE_NOW + 2 * 3600 * 1000 },
+      weekly: { percent: 8, limited: false, resetsAt: BASE_NOW + 6 * 86400 * 1000 },
+      monthly: { percent: 72, limited: true, resetsAt: BASE_NOW + 20 * 86400 * 1000 },
+    } });
+    const inst = createInstance({ response: resp });
+    await tick();
+    assert.equal(inst.calls.toast.length, 1, "first run with limited:true must alert once");
+    assert(inst.calls.toast[0].title.includes("исчерпан"), "exhaustion title: " + inst.calls.toast[0].title);
+    assert.equal(inst.calls.notify.length, 1);
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(inst.calls.toast.length, 1, "repeated fetch must not duplicate the exhaustion alert");
+    console.log("PASS 16 first run with exhausted limit");
+  }
+
+  // 17. Workspace A -> B -> A keeps independent per-workspace alert history
+  {
+    const ws = (id) => ({ id, name: id, usageURL: "https://opencode.ai/console/" + id });
+    const resp = (id, pct) => makeResponse({ workspace: ws(id), go: {
+      rolling: { percent: 5, limited: false, resetsAt: BASE_NOW + 3600 * 1000 },
+      weekly: { percent: 5, limited: false, resetsAt: BASE_NOW + 5 * 86400 * 1000 },
+      monthly: { percent: pct, limited: false, resetsAt: BASE_NOW + 20 * 86400 * 1000 },
+    } });
+    const inst = createInstance({ response: resp("org_a", 55) });
+    await tick();
+    assert.equal(inst.calls.toast.length, 0);
+    inst.setResponse(resp("org_b", 12));
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(inst.calls.toast.length, 0, "switching to B baselines silently");
+    assert.equal(inst.stores.alerts.workspaceId, "org_b");
+    inst.setResponse(resp("org_a", 62));
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(inst.calls.toast.length, 1, "A history must survive A -> B -> A");
+    assert(inst.calls.toast[0].description.includes("порог 60%"));
+    assert.equal(inst.stores.alerts.workspaceId, "org_a");
+    assert.equal(inst.stores.alerts.windows.monthly.step, 60);
+    inst.setResponse(resp("org_b", 25));
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(inst.calls.toast.length, 2, "B history must survive too");
+    assert(inst.calls.toast[1].description.includes("порог 20%"));
+    assert.equal(inst.stores.alerts.windows.monthly.step, 20);
+    console.log("PASS 17 workspace A -> B -> A history");
+  }
+
+  // 18. Console link: only https URLs on opencode.ai (or subdomains) are allowed
+  {
+    const withUrl = (usageURL) => makeResponse({ workspace: { id: "org_test", name: "x", usageURL } });
+    const consoleButton = (inst) => {
+      const details = inst.dialog.render(inst.view, {});
+      return inst.collect(details).filter((n) => n.__ui === "button").find((n) => n.args[0].text === "Открыть Console");
+    };
+    const inst = createInstance({ response: withUrl("https://evil.example/console/org_test") });
+    await tick();
+    assert.equal(consoleButton(inst), undefined, "third-party domain must not produce Console button");
+    inst.setResponse(withUrl("https://opencode.ai.evil.example/console"));
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(consoleButton(inst), undefined, "lookalike domain must not produce Console button");
+    inst.setResponse(withUrl("http://opencode.ai/console/org_test"));
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(consoleButton(inst), undefined, "plain http must not produce Console button");
+    inst.setResponse(withUrl("https://console.opencode.ai/activity/overview"));
+    await inst.command("refresh").run();
+    await tick();
+    const ok = consoleButton(inst);
+    assert(ok, "valid https opencode.ai subdomain must produce Console button");
+    ok.args[0].onPress();
+    assert.equal(inst.calls.external.length, 1);
+    assert.equal(inst.calls.external[0], "https://console.opencode.ai/activity/overview");
+    console.log("PASS 18 console URL allowlist");
+  }
+
+  // 19. Percent display uses the same floor as threshold steps: 99.6% is 99%, not 100%
+  {
+    const resp = (pct, limited = false) => makeResponse({ go: {
+      rolling: { percent: pct, limited, resetsAt: BASE_NOW + 2 * 3600 * 1000 },
+      weekly: { percent: 8, limited: false, resetsAt: BASE_NOW + 6 * 86400 * 1000 },
+      monthly: { percent: 40, limited: false, resetsAt: BASE_NOW + 26 * 86400 * 1000 },
+    } });
+    const inst = createInstance({ response: resp(99.6) });
+    await tick();
+    const texts = inst.allTexts(inst.slot.render(inst.view, {}));
+    assert(texts.includes("99%"), "99.6% must display as 99%, got " + JSON.stringify(texts));
+    assert(!texts.includes("100%"), "99.6% must not display as 100%");
+    assert(texts.includes("Использовано 99% · осталось 1%"), "tooltip must show 99% used / 1% left: " + JSON.stringify(texts));
+    assert.equal(inst.calls.toast.length, 0, "99.6% must not fire the 100% threshold alert");
+    assert.equal(inst.stores.alerts.windows.rolling.step, 90);
+    inst.setResponse(resp(100));
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(inst.calls.toast.length, 1, "100% must fire the 100% threshold alert");
+    assert(inst.calls.toast[0].description.includes("порог 100%"));
+
+    const low = createInstance({ response: resp(9.6) });
+    await tick();
+    const lowTexts = low.allTexts(low.slot.render(low.view, {}));
+    assert(lowTexts.includes("9%"), "9.6% must display as 9%, got " + JSON.stringify(lowTexts));
+    assert(!lowTexts.includes("10%"), "9.6% must not display as 10%");
+    assert.equal(low.calls.toast.length, 0);
+    low.setResponse(resp(10));
+    await low.command("refresh").run();
+    await tick();
+    assert.equal(low.calls.toast.length, 1, "10% must fire the 10% threshold alert");
+    console.log("PASS 19 percent display matches threshold floor");
+  }
+
+  // 20. @opencode/plugin dependency is pinned to an exact version
+  {
+    const pkg = require("./package.json");
+    const dep = pkg.dependencies && pkg.dependencies["@opencode/plugin"];
+    assert.match(String(dep), /^\d+\.\d+\.\d+$/, "SDK dependency must be pinned, got " + dep);
+    console.log("PASS 20 pinned SDK dependency");
   }
 
   if (failures.length) throw failures[0];

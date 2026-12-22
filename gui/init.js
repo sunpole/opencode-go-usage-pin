@@ -61,7 +61,12 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function percentText(value) {
-    return Math.round(Number(value) || 0) + "%";
+    return Math.floor(Number(value) || 0) + "%";
+  }
+
+  function percentLeftText(value) {
+    const left = Math.max(0, Math.min(100, Number(value) || 0));
+    return Math.ceil(left) + "%";
   }
 
   function clampPercent(value) {
@@ -86,8 +91,19 @@ module.exports = plugin.defineWindow((ctx) => {
     return I18n.T("time.in", { duration: durationText(ms) });
   }
 
-  function isHttpUrl(value) {
-    return typeof value === "string" && /^https?:\/\//i.test(value.trim());
+  function isAllowedConsoleUrl(value) {
+    if (typeof value !== "string") return false;
+    const raw = value.trim();
+    if (!/^https:\/\//i.test(raw)) return false;
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      return false;
+    }
+    if (url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase();
+    return host === "opencode.ai" || host.endsWith(".opencode.ai");
   }
 
   function meterTone(m) {
@@ -177,7 +193,7 @@ module.exports = plugin.defineWindow((ctx) => {
       workspace: {
         id: workspaceId,
         name,
-        usageUrl: isHttpUrl(rawUrl) ? rawUrl.trim() : "",
+        usageUrl: isAllowedConsoleUrl(rawUrl) ? rawUrl.trim() : "",
       },
       go,
       budgets,
@@ -371,15 +387,35 @@ module.exports = plugin.defineWindow((ctx) => {
     if (disposed || !info || !info.go) return;
     const workspaceId = info.workspace.id || "default";
     const current = alerts.Get();
-    const sameWorkspace =
-      current &&
-      typeof current === "object" &&
-      current.workspaceId === workspaceId &&
-      current.windows &&
-      typeof current.windows === "object";
-    const base = sameWorkspace ? current.windows : {};
-    const next = { workspaceId, windows: {} };
-    let dirty = !sameWorkspace;
+    const currentObj = current && typeof current === "object" && !Array.isArray(current) ? current : null;
+    const workspaces = {};
+    if (
+      currentObj &&
+      currentObj.workspaces &&
+      typeof currentObj.workspaces === "object" &&
+      !Array.isArray(currentObj.workspaces)
+    ) {
+      for (const key of Object.keys(currentObj.workspaces)) {
+        const value = currentObj.workspaces[key];
+        if (value && typeof value === "object" && !Array.isArray(value)) workspaces[key] = value;
+      }
+    } else if (
+      currentObj &&
+      typeof currentObj.workspaceId === "string" &&
+      currentObj.windows &&
+      typeof currentObj.windows === "object" &&
+      !Array.isArray(currentObj.windows)
+    ) {
+      // Migrate the legacy single-workspace record into the per-workspace map.
+      workspaces["w:" + currentObj.workspaceId] = currentObj.windows;
+    }
+    const mapKey = "w:" + workspaceId;
+    const hadWorkspace = Object.prototype.hasOwnProperty.call(workspaces, mapKey);
+    const storedMap =
+      currentObj && currentObj.workspaces && typeof currentObj.workspaces === "object" && !Array.isArray(currentObj.workspaces);
+    let dirty = !(storedMap && currentObj.workspaceId === workspaceId && hadWorkspace);
+    const base = hadWorkspace ? workspaces[mapKey] : {};
+    const windows = {};
     const enabled = alertsEnabled.Get() !== false;
     const pending = [];
 
@@ -403,9 +439,11 @@ module.exports = plugin.defineWindow((ctx) => {
         typeof rec.reset !== "number" ||
         typeof rec.lastPercent !== "number"
       ) {
-        // First run for this workspace/window: remember the current step silently.
-        next.windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: m.limited };
+        // First run for this workspace/window: remember the current step, but still
+        // report a limit the server already marks as exhausted.
+        windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: m.limited };
         dirty = true;
+        if (m.limited) pending.push({ w, ev: { ...evBase, prev: step, exhausted: true } });
         continue;
       }
 
@@ -414,12 +452,13 @@ module.exports = plugin.defineWindow((ctx) => {
       const resetChanged = rec.reset !== m.resetsAt;
       const dropped = m.percent < rec.lastPercent || step < rec.step;
 
-      // A moved reset time together with falling usage is a new cycle/window or a
-      // rolling decrease: rebaseline silently, never alert from the transition itself.
-      // A moved reset time while usage keeps growing is treated as jitter, so rising
-      // thresholds are still reported even if resetsAt keeps changing.
-      if (resetChanged && dropped) {
-        next.windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: m.limited };
+      // Weekly and monthly windows have fixed reset boundaries: a moved resetsAt
+      // starts a new period, so rebaseline silently even if usage is already higher.
+      // The rolling window can shift resetsAt as jitter while usage keeps growing, so
+      // there only a moved reset together with falling usage is a new cycle.
+      const newPeriod = resetChanged && (w.key !== "rolling" || dropped);
+      if (newPeriod) {
+        windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: m.limited };
         dirty = true;
         if (newlyLimited) pending.push({ w, ev: { ...evBase, prev: rec.step, exhausted: true } });
         continue;
@@ -428,7 +467,7 @@ module.exports = plugin.defineWindow((ctx) => {
       // Becoming limited is one alert regardless of percent or a simultaneous threshold
       // crossing; it replaces the threshold alert for this update so nothing duplicates.
       if (newlyLimited) {
-        next.windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: true };
+        windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: true };
         dirty = true;
         pending.push({ w, ev: { ...evBase, prev: rec.step, exhausted: true } });
         continue;
@@ -436,7 +475,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
       // Threshold alerts only while the server has not marked the limit as reached.
       if (!m.limited && step > rec.step) {
-        next.windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: false };
+        windows[w.key] = { step, reset: m.resetsAt, lastPercent: m.percent, limited: false };
         dirty = true;
         pending.push({ w, ev: { ...evBase, prev: rec.step, exhausted: false } });
         continue;
@@ -457,14 +496,17 @@ module.exports = plugin.defineWindow((ctx) => {
         nextRecord.lastPercent !== rec.lastPercent ||
         nextRecord.limited !== wasLimited
       ) {
-        next.windows[w.key] = nextRecord;
+        windows[w.key] = nextRecord;
         dirty = true;
       } else {
-        next.windows[w.key] = rec;
+        windows[w.key] = rec;
       }
     }
 
-    if (dirty) alerts.Set(next);
+    if (dirty) {
+      workspaces[mapKey] = windows;
+      alerts.Set({ workspaceId, windows, workspaces });
+    }
     if (enabled) {
       for (const item of pending) fireAlert(item.w, item.ev);
     }
@@ -516,7 +558,7 @@ module.exports = plugin.defineWindow((ctx) => {
   function meterTooltipContent(w, m) {
     return ui.col({ gap: 2, maxW: 300 }, [
       ui.text(I18n.T(w.nameKey), { size: 12, weight: "semibold", color: "text-strong" }),
-      ui.text(I18n.T("tip.used", { percent: percentText(m.percent), left: percentText(Math.max(0, 100 - m.percent)) }), {
+      ui.text(I18n.T("tip.used", { percent: percentText(m.percent), left: percentLeftText(100 - m.percent) }), {
         size: 12,
         color: "text-base",
       }),
@@ -890,7 +932,7 @@ module.exports = plugin.defineWindow((ctx) => {
           onPress: view.Handler(() => fetchUsage(true)),
         }),
       ];
-      if (info && isHttpUrl(info.workspace.usageUrl)) {
+      if (info && isAllowedConsoleUrl(info.workspace.usageUrl)) {
         const usageUrl = info.workspace.usageUrl;
         actions.push(
           ui.button({
@@ -899,7 +941,7 @@ module.exports = plugin.defineWindow((ctx) => {
             variant: "ghost",
             size: "small",
             onPress: view.Handler(() => {
-              if (isHttpUrl(usageUrl)) System.OpenExternal(usageUrl);
+              if (isAllowedConsoleUrl(usageUrl)) System.OpenExternal(usageUrl);
             }),
           }),
         );
