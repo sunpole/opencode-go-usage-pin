@@ -1,6 +1,6 @@
 # Go Usage Pin
 
-[![npm](https://img.shields.io/npm/v/opencode-go-usage-pin.svg)](https://www.npmjs.com/package/opencode-go-usage-pin) [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![tests](https://img.shields.io/badge/tests-20%2F20-brightgreen)](PUBLISHING.md) [![Telegram](https://img.shields.io/badge/Telegram-@uNewsLog-26A5E4?logo=telegram&logoColor=white)](https://t.me/uNewsLog)
+[![npm](https://img.shields.io/npm/v/opencode-go-usage-pin.svg)](https://www.npmjs.com/package/opencode-go-usage-pin) [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![tests](https://img.shields.io/badge/tests-20%2F20-brightgreen)](PUBLISHING.md) [![Telegram](https://img.shields.io/badge/Telegram-@SunPole-26A5E4?logo=telegram&logoColor=white)](https://t.me/SunPole)
 
 **An unofficial GUI plugin for the OpenCode Desktop shell** — keeps OpenCode Go usage limits visible in a pinned top bar (GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6). OpenCode Desktop itself is developed by the OpenCode team ([opencode.ai](https://opencode.ai)); this plugin is not affiliated with or endorsed by it.
 
@@ -175,4 +175,4 @@ opencode plugin add github:sunpole/opencode-go-usage-pin
 | [AB Lab](https://github.com/sunpole/opencode-ab-lab) | A/B test OpenCode optimization plugins on your real projects |
 | [Prompt Fixer](https://github.com/sunpole/opencode-prompt-fixer) | Proofreads Russian prompts — typos, keyboard layout, punctuation — before sending |
 
-**Contacts:** GitHub Issues in this repository · Telegram [@uNewsLog](https://t.me/uNewsLog) · Maintainer [@sunpole](https://github.com/sunpole) · [Plugin standard](docs/PLUGIN_STANDARD.md)
+**Contacts:** GitHub Issues in this repository · Telegram [@SunPole](https://t.me/SunPole) · Maintainer [@sunpole](https://github.com/sunpole) · [Plugin standard](docs/PLUGIN_STANDARD.md)

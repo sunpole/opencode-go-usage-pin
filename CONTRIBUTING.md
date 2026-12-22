@@ -101,7 +101,7 @@ Use **Settings → Extensions → Plugins → Reload** otherwise.
 
 ## Contacts and standard
 
-- Questions and ideas: GitHub Issues; Telegram [@uNewsLog](https://t.me/uNewsLog).
+- Questions and ideas: GitHub Issues; Telegram [@SunPole](https://t.me/SunPole).
 - Security reports: follow [SECURITY.md](SECURITY.md).
 - Maintainer: [@sunpole](https://github.com/sunpole).
 - Presentation/release rules: [docs/PLUGIN_STANDARD.md](docs/PLUGIN_STANDARD.md).
