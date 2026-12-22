@@ -1,8 +1,16 @@
 # Go Usage Pin
 
+[![npm](https://img.shields.io/npm/v/opencode-go-usage-pin.svg)](https://www.npmjs.com/package/opencode-go-usage-pin) [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![tests](https://img.shields.io/badge/tests-20%2F20-brightgreen)](PUBLISHING.md)
+
 **An unofficial GUI plugin for the OpenCode Desktop shell** — keeps OpenCode Go usage limits visible in a pinned top bar (GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6). OpenCode Desktop itself is developed by the OpenCode team ([opencode.ai](https://opencode.ai)); this plugin is not affiliated with or endorsed by it.
 
-**Status:** public repository, version 1.0.4, MIT License. npm publication: 1.0.3 is the latest published release; 1.0.4 is prepared and pending publication. Automated tests: 20/20 pass (`npm test`). Real-world stability observation (24–48 hours) and duplicate-notification behavior across two simultaneous windows have not yet been confirmed.
+**Status:** public repository, version 1.0.4, MIT License. npm publication: 1.0.4 is the current published release (`latest`). Automated tests: 20/20 pass (`npm test`). The plugin is installed in the maintainer's OpenCode profile; real-world stability observation (24–48 hours) and duplicate-notification behavior across two simultaneous windows have not yet been confirmed.
+
+## Why use it
+
+- Keep 5-hour, weekly and monthly OpenCode Go usage limits visible in a pinned bar — no dashboard switching.
+- Get accurate 10% threshold alerts without false reset/jitter duplicates; history is tracked per workspace (A→B→A keeps A's state).
+- Safe Console button: only `https://` links on `opencode.ai` (including subdomains) are opened.
 
 ## Quick start
 
@@ -11,7 +19,7 @@
 Requires OpenCode Desktop 2.6.6+ and its bundled CLI (`opencode` 2.6.6+), an OpenCode Go account, and an active connection to the OpenCode server:
 
 ```sh
-opencode plugin add opencode-go-usage-pin@1.0.4     # from npm (pending 1.0.4 publication; npm latest is 1.0.3)
+opencode plugin add opencode-go-usage-pin@1.0.4     # from npm (current release)
 opencode plugin add github:sunpole/opencode-go-usage-pin   # or directly from GitHub
 ```
 
@@ -99,7 +107,7 @@ Versioning: `package.json` is the single source of truth. After adding a `CHANGE
 
 Небольшой GUI-плагин для оболочки **OpenCode Desktop**: закреплённая верхняя панель лимитов OpenCode Go. OpenCode Desktop развивает команда OpenCode ([opencode.ai](https://opencode.ai)); это неофициальный общественный плагин, не связанный с командой OpenCode и не одобренный ею.
 
-**Состояние:** публичный репозиторий, версия 1.0.4, лицензия MIT. В npm опубликована версия 1.0.3; 1.0.4 подготовлена и ждёт публикации. Автотесты: 20/20 проходят (`npm test`). Перед заявлением о стабильности ещё нужны 24–48 часов обычной эксплуатации и проверка уведомлений в двух одновременно открытых окнах.
+**Состояние:** публичный репозиторий, версия 1.0.4, лицензия MIT. В npm опубликована версия 1.0.4 (`latest`). Автотесты: 20/20 проходят (`npm test`). Плагин установлен в профиль сопровождающего; ещё не подтверждены 24–48 часов обычной эксплуатации и поведение уведомлений в двух одновременно открытых окнах.
 
 ## Быстрая установка
 
@@ -109,7 +117,7 @@ Versioning: `package.json` is the single source of truth. After adding a `CHANGE
 opencode plugin add opencode-go-usage-pin@1.0.4
 ```
 
-> 1.0.4 готовится к публикации; в npm `latest` пока 1.0.3.
+> 1.0.4 опубликована в npm и является текущим `latest`.
 
 **Из GitHub (нужен CLI OpenCode 2.6.6+):**
 
@@ -149,5 +157,5 @@ opencode plugin add github:sunpole/opencode-go-usage-pin
 - Как помочь проекту и что нужно для PR — [CONTRIBUTING.md](CONTRIBUTING.md); [Code of Conduct](CODE_OF_CONDUCT.md); [SECURITY.md](SECURITY.md); чек-лист релиза — [PUBLISHING.md](PUBLISHING.md).
 - Разработка велась с помощью ИИ: **DeepSeek V4.1 Flash 1214 (Max)** (`deepseek-v4.1-flash`, reasoning effort `max`) — см. [CREDITS.md](CREDITS.md).
 - Лицензия: [MIT](LICENSE). Сопровождающий: [@sunpole](https://github.com/sunpole).
-- В npm опубликована версия 1.0.3; 1.0.4 подготовлена и ждёт публикации.
+- В npm опубликована версия 1.0.4 (`latest`).
 - Версии: единственный источник — `package.json`; `npm run version:sync` обновляет `gui/plugin.toml` и ссылки в README, `npm test` проверяет согласованность (подробнее — в [CONTRIBUTING.md](CONTRIBUTING.md)).

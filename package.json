@@ -1,7 +1,7 @@
 {
   "name": "opencode-go-usage-pin",
   "version": "1.0.4",
-  "description": "GUI plugin for the OpenCode Desktop shell: pinned OpenCode Go usage limits bar with threshold notifications",
+  "description": "OpenCode Desktop GUI plugin: pinned OpenCode Go usage limits bar (5-hour, weekly, monthly) with accurate 10% threshold alerts",
   "license": "MIT",
   "author": "Anton Mahomedov (sunpole) (https://github.com/sunpole)",
   "repository": {
@@ -39,8 +39,17 @@
     "opencode",
     "opencode-plugin",
     "opencode-desktop",
+    "opencode-v2",
     "opencode-go",
     "gui-plugin",
-    "usage-limits"
+    "desktop-plugin",
+    "usage-limits",
+    "quota-monitor",
+    "rate-limits",
+    "usage-alerts",
+    "usage-tracker",
+    "go-usage",
+    "usage-monitoring",
+    "developer-tools"
   ]
 }
