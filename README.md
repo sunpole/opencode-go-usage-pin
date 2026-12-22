@@ -12,6 +12,10 @@
 - Get accurate 10% threshold alerts without false reset/jitter duplicates; history is tracked per workspace (A→B→A keeps A's state).
 - Safe Console button: only `https://` links on `opencode.ai` (including subdomains) are opened.
 
+![Go Usage Pin pinned usage limits bar in OpenCode Desktop 2.6.6](https://raw.githubusercontent.com/sunpole/opencode-go-usage-pin/main/docs/assets/go-usage-pin-dark.png)
+
+*Go Usage Pin in OpenCode Desktop 2.6.6 (dark theme).*
+
 ## Quick start
 
 ### 1. Install from npm or GitHub
