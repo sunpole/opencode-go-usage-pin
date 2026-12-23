@@ -14,6 +14,8 @@ const REFRESH_SECONDS = 60;
 const FAST_REFRESH_SECONDS = 30;
 const HIDDEN_REFRESH_SECONDS = 300;
 const REQUEST_TIMEOUT_S = 15;
+const ALERT_CLAIM_TTL_MS = 7 * 86400 * 1000;
+const MAX_ALERT_CLAIMS = 128;
 
 module.exports = plugin.defineWindow((ctx) => {
   const I18n = ctx.GetService("I18n");
@@ -31,6 +33,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const visible = Store.Value("visible", true);
   const alertsEnabled = Store.Value("alertsEnabled", true);
   const alerts = Store.Value("alerts", {});
+  // Shared across windows: an event id is claimed once, so only one window fires
+  // its Toast and system notification (the system id also deduplicates itself).
+  const alertClaims = Store.Value("alertClaims", {});
   const changed = ctx.CreateSignal();
 
   const state = {
@@ -71,6 +76,14 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function clampPercent(value) {
     return Math.max(0, Math.min(100, Number(value) || 0));
+  }
+
+  // A zero limit has no defined percentage: return null instead of pretending 0%.
+  function budgetPercent(budget) {
+    if (!budget || typeof budget.limit !== "number" || !Number.isFinite(budget.limit) || budget.limit <= 0) return null;
+    const spent = Number(budget.spent);
+    if (!Number.isFinite(spent)) return null;
+    return (spent / budget.limit) * 100;
   }
 
   function durationText(ms) {
@@ -334,8 +347,31 @@ module.exports = plugin.defineWindow((ctx) => {
     return Math.min(100, Math.floor(p / 10) * 10);
   }
 
+  function claimAlert(eventId) {
+    const nowMs = now();
+    const raw = alertClaims.Get();
+    const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    const claims = {};
+    for (const key of Object.keys(source)) {
+      const at = source[key];
+      if (typeof at === "number" && Number.isFinite(at) && at > nowMs - ALERT_CLAIM_TTL_MS) claims[key] = at;
+    }
+    if (Object.prototype.hasOwnProperty.call(claims, eventId)) return false;
+    claims[eventId] = nowMs;
+    const keys = Object.keys(claims);
+    if (keys.length > MAX_ALERT_CLAIMS) {
+      keys.sort((a, b) => claims[a] - claims[b]);
+      for (const drop of keys.slice(0, keys.length - MAX_ALERT_CLAIMS)) delete claims[drop];
+    }
+    alertClaims.Set(claims);
+    return true;
+  }
+
   function fireAlert(w, ev) {
     if (disposed) return;
+    const eventId =
+      "go-usage-pin:" + (ev.workspaceId || "default") + ":" + w.key + ":" + ev.step + ":" + ev.resetsAt;
+    if (!claimAlert(eventId)) return;
     const percent = percentText(ev.percent);
     const limitName = I18n.T(w.alertKey);
     const resetText = I18n.T("alert.reset", { when: untilText(ev.resetsAt - now()) });
@@ -372,7 +408,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     try {
       Notifications.Notify({
-        id: "go-usage-pin:" + (ev.workspaceId || "default") + ":" + w.key + ":" + ev.step + ":" + ev.resetsAt,
+        id: eventId,
         title,
         body,
         sound: true,
@@ -614,9 +650,10 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function budgetNode(view, budget) {
-    const percent = budget.limit > 0 ? (budget.spent / budget.limit) * 100 : 0;
+    const percent = budgetPercent(budget);
+    const known = percent != null;
     const left = Math.max(0, budget.limit - budget.spent);
-    const tone = percent >= 100 ? "danger" : percent >= 80 ? "warning" : "accent";
+    const tone = !known ? "neutral" : percent >= 100 ? "danger" : percent >= 80 ? "warning" : "accent";
     const trigger = ui.row(
       {
         key: "budget",
@@ -639,22 +676,35 @@ module.exports = plugin.defineWindow((ctx) => {
           tabular: true,
           noWrap: true,
         }),
-        ui.progressBar({
-          value: clampPercent(percent),
-          max: 100,
-          tone,
-          height: 4,
-          w: 48,
-          label: I18n.T("meter.budget"),
-        }),
+        known
+          ? ui.progressBar({
+              value: clampPercent(percent),
+              max: 100,
+              tone,
+              height: 4,
+              w: 48,
+              label: I18n.T("meter.budget"),
+            })
+          : ui.text("—", {
+              size: 12,
+              weight: "semibold",
+              color: "text-faint",
+              tabular: true,
+              noWrap: true,
+            }),
       ],
     );
     const tip = ui.col({ gap: 2, maxW: 300 }, [
       ui.text(I18n.T("meter.budget"), { size: 12, weight: "semibold", color: "text-strong" }),
-      ui.text(I18n.T("tip.budget", { spent: money(budget.spent), limit: money(budget.limit), left: money(left) }), {
-        size: 12,
-        color: "text-base",
-      }),
+      ui.text(
+        known
+          ? I18n.T("tip.budget", { spent: money(budget.spent), limit: money(budget.limit), left: money(left) })
+          : I18n.T("tip.budgetZero", { spent: money(budget.spent) }),
+        {
+          size: 12,
+          color: "text-base",
+        },
+      ),
       ui.text(
         I18n.T("tip.reset", {
           at: I18n.Date(budget.resetsAt, "dateTime"),
@@ -800,14 +850,15 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function detailBudget(index, b) {
-    const percent = b.limit > 0 ? (b.spent / b.limit) * 100 : 0;
+    const percent = budgetPercent(b);
+    const known = percent != null;
     const left = Math.max(0, b.limit - b.spent);
     const label = index === 0 ? I18n.T("meter.budget") : I18n.T("meter.budgetN", { n: index + 1 });
     const resetLine = I18n.T("details.budgetReset", {
       at: I18n.Date(b.resetsAt, "dateTime"),
       when: untilText(b.resetsAt - now()),
     });
-    return ui.col({ w: "full", gap: 8, p: 16 }, [
+    return ui.col({ w: "full", gap: 8, pad: 16 }, [
       ui.row({ w: "full", gap: 12, align: "center", justify: "between" }, [
         ui.text(label, { size: 13, weight: "medium", color: "text-chrome" }),
         ui.text(money(b.spent) + " / " + money(b.limit), {
@@ -817,18 +868,25 @@ module.exports = plugin.defineWindow((ctx) => {
           tabular: true,
         }),
       ]),
-      ui.progressBar({
-        value: clampPercent(percent),
-        max: 100,
-        tone: percent >= 100 ? "danger" : percent >= 80 ? "warning" : "accent",
-        height: 6,
-        w: "full",
-        label,
-      }),
-      ui.text(I18n.T("details.budgetLine", { spent: money(b.spent), limit: money(b.limit), left: money(left) }), {
-        size: 12,
-        color: "text-weak",
-      }),
+      known
+        ? ui.progressBar({
+            value: clampPercent(percent),
+            max: 100,
+            tone: percent >= 100 ? "danger" : percent >= 80 ? "warning" : "accent",
+            height: 6,
+            w: "full",
+            label,
+          })
+        : ui.text("—", { size: 12, color: "text-weak", tabular: true }),
+      ui.text(
+        known
+          ? I18n.T("details.budgetLine", { spent: money(b.spent), limit: money(b.limit), left: money(left) })
+          : I18n.T("details.budgetZero", { spent: money(b.spent) }),
+        {
+          size: 12,
+          color: "text-weak",
+        },
+      ),
       ui.text(resetLine, { size: 12, color: "text-weak" }),
     ]);
   }

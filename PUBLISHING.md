@@ -1,11 +1,12 @@
 # Publication checklist — Go Usage Pin
 
-## Current state (2026-12-22)
+## Current state (2026-12-23)
 
 - Public GitHub repository: <https://github.com/sunpole/opencode-go-usage-pin> (`main`, MIT License).
 - Releases/tags: `v1.0.2`, `v1.0.3`, `v1.0.4` (versions 1.0.0–1.0.1 are documented in `CHANGELOG.md`; they predate the Git history and are not separately tagged).
 - npm package: [`opencode-go-usage-pin@1.0.4`](https://www.npmjs.com/package/opencode-go-usage-pin) (public, `latest`; `1.0.2` was the first published version, `1.0.4` is the current published release).
-- Version `1.0.4` (commit `48d6f39`) was published on 2026-12-22: audit fixes (`GU-001`, `GU-002`, `GU-004`, `GU-005`, `GU-006`, `GU-008`), 20/20 tests, installed in the maintainer's OpenCode 2.6.6 profile (`opencode plugin list`: 1.0.4). 24–48 h ordinary-use observation and two-window behavior are still pending.
+- Version `1.0.4` (commit `48d6f39`) was published on 2026-12-22: audit fixes (`GU-001`, `GU-002`, `GU-004`, `GU-005`, `GU-006`, `GU-008`), 20/20 tests, installed in the maintainer's OpenCode 2.6.6 profile (`opencode plugin list`: 1.0.4). 24–48 h ordinary-use observation and live two-window behavior are still pending.
+- Local fix branch `fix/go-usage-pin-audit-20261223` for version `1.0.5`: `pad` instead of `p` (ERR-101), shared `alertClaims` ledger for GU-003, zero-limit budget UI for GU-007, 23/23 tests; not yet tagged, pushed or published, npm `latest` remains `1.0.4`.
 - Install with an `opencode` CLI 2.6.6+: `opencode plugin add opencode-go-usage-pin@1.0.4` (npm) or `opencode plugin add github:sunpole/opencode-go-usage-pin` (GitHub).
 - Local install scripts: `scripts/install.ps1` (Windows) and `scripts/install.sh` (macOS/Linux) for any OpenCode Desktop 2.6.x.
 - The npm 1.0.2 package was installed and loaded in a clean isolated profile via the bundled CLI 2.6.6.

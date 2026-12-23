@@ -1,4 +1,5 @@
 const assert = require("assert");
+const fs = require("fs");
 const Module = require("module");
 
 const path = require("path");
@@ -51,6 +52,8 @@ function createInstance(options = {}) {
 
   let currentNow = options.now || BASE_NOW;
   const stores = {};
+  const sharedStores = options.sharedStores || {};
+  const sharedStoreNames = new Set(options.sharedStoreNames || []);
   const calls = { toast: [], notify: [], dialogs: [], external: [], commands: [], delayed: [], cancelled: [] };
   const signals = {};
   let changeCount = 0;
@@ -114,11 +117,12 @@ function createInstance(options = {}) {
         case "Composer": return { Directory: () => "C:\\work" };
         case "Store": return {
           Value: (name, def) => {
-            if (!(name in stores)) stores[name] = options.initialStores && name in options.initialStores ? options.initialStores[name] : def;
+            const bag = sharedStoreNames.has(name) ? sharedStores : stores;
+            if (!(name in bag)) bag[name] = options.initialStores && name in options.initialStores ? options.initialStores[name] : def;
             const sig = makeSignal();
             return {
-              Get: () => stores[name],
-              Set: (v) => { stores[name] = v; sig.Fire(v); },
+              Get: () => bag[name],
+              Set: (v) => { bag[name] = v; sig.Fire(v); },
               Version: () => 0,
               Changed: sig,
             };
@@ -722,6 +726,60 @@ async function run() {
     const dep = pkg.dependencies && pkg.dependencies["@opencode/plugin"];
     assert.match(String(dep), /^\d+\.\d+\.\d+$/, "SDK dependency must be pinned, got " + dep);
     console.log("PASS 20 pinned SDK dependency");
+  }
+
+  // 21. GUI padding uses the documented `pad` prop, never the ignored `p` prop.
+  {
+    const guiText = fs.readFileSync(PLUGIN, "utf8");
+    assert.equal(/(?:^|[{,\s])p\s*:\s*\d/.test(guiText), false, "gui/init.js must use `pad`, not the unknown `p` prop");
+    assert.ok(guiText.includes("pad: 16"), "details padding should use pad: 16");
+    console.log("PASS 21 GUI padding uses pad instead of unknown p prop");
+  }
+
+  // 22. A zero-limit budget shows raw amounts and an unknown percentage, never a fake 0%.
+  {
+    const inst = createInstance({ response: makeResponse({ budgets: [
+      { id: "zero", limit: 0, spent: 3, resetsAt: BASE_NOW + 100000, shared: true, picked: true },
+    ] }) });
+    await tick();
+    const tree = inst.slot.render(inst.view, {});
+    const texts = inst.allTexts(tree);
+    assert.ok(texts.includes("Бюджет"), "budget label present");
+    assert.ok(texts.includes("$3 / $0"), "raw amounts shown: " + JSON.stringify(texts));
+    assert.ok(texts.includes("—"), "unknown percent marker shown: " + JSON.stringify(texts));
+    const bars = inst.collect(tree).filter((n) => n.__ui === "progressBar");
+    assert.equal(bars.length, 3, "zero budget must not draw a 0% progress bar");
+    assert.ok(texts.includes("Лимит 0: израсходовано $3, процент не определяется"), "zero-limit tooltip: " + JSON.stringify(texts));
+    const detailTexts = inst.allTexts(inst.dialog.render(inst.view, {}));
+    assert.ok(detailTexts.includes("Лимит 0: израсходовано $3, остаток и процент не определяются"), "zero-limit details: " + JSON.stringify(detailTexts));
+    assert.ok(!detailTexts.some((t) => t.includes("из $0 · осталось $0")), "must not claim a meaningful $0 left");
+    console.log("PASS 22 zero-limit budget shows no fake 0%");
+  }
+
+  // 23. Two windows sharing the Store claim one alert id once (no duplicate toast/notification).
+  {
+    const resetRolling = BASE_NOW + 2 * 3600 * 1000;
+    const resetWeekly = BASE_NOW + 6 * 86400 * 1000;
+    const resetMonthly = BASE_NOW + 26 * 86400 * 1000;
+    const wins = {
+      rolling: { step: 10, reset: resetRolling, lastPercent: 15, limited: false },
+      weekly: { step: 0, reset: resetWeekly, lastPercent: 8, limited: false },
+      monthly: { step: 50, reset: resetMonthly, lastPercent: 52, limited: false },
+    };
+    const makeAlerts = () => ({ workspaceId: "org_test", windows: JSON.parse(JSON.stringify(wins)), workspaces: { "w:org_test": JSON.parse(JSON.stringify(wins)) } });
+    const crossing = makeResponse({ go: {
+      rolling: { percent: 15, limited: false, resetsAt: resetRolling },
+      weekly: { percent: 8, limited: false, resetsAt: resetWeekly },
+      monthly: { percent: 63, limited: false, resetsAt: resetMonthly },
+    } });
+    const sharedStores = {};
+    const a = createInstance({ response: crossing, initialStores: { alerts: makeAlerts() }, sharedStores, sharedStoreNames: ["alertClaims"] });
+    const b = createInstance({ response: crossing, initialStores: { alerts: makeAlerts() }, sharedStores, sharedStoreNames: ["alertClaims"] });
+    await tick();
+    assert.equal(a.calls.toast.length + b.calls.toast.length, 1, "the same threshold must show one toast across two windows");
+    assert.equal(a.calls.notify.length + b.calls.notify.length, 1, "the same threshold must send one system notification");
+    assert.ok(Object.keys(sharedStores.alertClaims || {}).some((id) => id.includes(":monthly:60:")), "shared claim id recorded");
+    console.log("PASS 23 shared alert claims prevent cross-window duplicate alerts");
   }
 
   if (failures.length) throw failures[0];
