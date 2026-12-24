@@ -1,7 +1,7 @@
 {
   "name": "opencode-go-usage-pin",
-  "version": "1.1.1",
-  "description": "OpenCode Desktop GUI plugin: pinned OpenCode Go usage limits bar with honest provider switcher and accurate threshold alerts (white-only official APIs)",
+  "version": "1.1.2",
+  "description": "OpenCode Desktop GUI plugin: pinned OpenCode Go limits plus a provider switcher for CommandCode and ChatGPT via the official Codex CLI, with accurate threshold alerts",
   "license": "MIT",
   "author": "Anton Mahomedov (sunpole) (https://github.com/sunpole)",
   "repository": {

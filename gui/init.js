@@ -1224,13 +1224,13 @@ module.exports = plugin.defineWindow((ctx) => {
           if (state.signedOut) {
             content.push(ui.text(I18n.T("status.signedOut"), { size: 13, color: "text-weak" }));
           } else if (state.error) {
-            content.push(ui.text(state.error, { size: 13, color: "status-danger" }));
+            content.push(ui.text(state.error, { size: 13, color: "status-danger", w: "full", wrap: true }));
           } else {
             content.push(ui.text(I18n.T("status.loading"), { size: 13, color: "text-weak" }));
           }
         } else {
           if (info.workspace.name) {
-            content.push(ui.text(I18n.T("details.workspace", { name: info.workspace.name }), { size: 12, color: "text-muted" }));
+            content.push(ui.text(I18n.T("details.workspace", { name: info.workspace.name }), { size: 12, color: "text-muted", w: "full", wrap: true }));
           }
 
           if (info.go) {
@@ -1258,7 +1258,7 @@ module.exports = plugin.defineWindow((ctx) => {
               ]),
             );
           } else {
-            content.push(ui.text(I18n.T("details.noGo"), { size: 13, color: "text-weak" }));
+            content.push(ui.text(I18n.T("details.noGo"), { size: 13, color: "text-weak", w: "full", wrap: true }));
           }
 
           if (info.budgets.length > 0) {
@@ -1289,7 +1289,7 @@ module.exports = plugin.defineWindow((ctx) => {
             );
           }
 
-          content.push(ui.text(I18n.T("details.alertNote"), { size: 11, color: "text-faint" }));
+          content.push(ui.text(I18n.T("details.alertNote"), { size: 11, color: "text-faint", w: "full", wrap: true }));
           if (state.updatedAt > 0) {
             content.push(
               ui.text(I18n.T("details.updated", { time: I18n.Date(state.updatedAt, "dateTime") }), {
@@ -1299,7 +1299,7 @@ module.exports = plugin.defineWindow((ctx) => {
             );
           }
           if (!visible.Get()) {
-            content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint" }));
+            content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint", w: "full", wrap: true }));
           }
         }
       } else if (active && active.status === "unavailable") {
@@ -1310,8 +1310,8 @@ module.exports = plugin.defineWindow((ctx) => {
             : active.id === "commandcode"
               ? "details.commandCodeNoOfficialApi"
               : "details.providerNoOfficialApi";
-        content.push(ui.text(I18n.T(reasonKey), { size: 13, color: "text-base" }));
-        content.push(ui.text(I18n.T("details.whiteOnlyNote"), { size: 11, color: "text-faint" }));
+        content.push(ui.text(I18n.T(reasonKey), { size: 13, color: "text-base", w: "full", wrap: true }));
+        content.push(ui.text(I18n.T("details.whiteOnlyNote"), { size: 11, color: "text-faint", w: "full", wrap: true }));
         if (state.providersUpdatedAt > 0) {
           content.push(
             ui.text(I18n.T("details.updated", { time: I18n.Date(state.providersUpdatedAt, "dateTime") }), {
@@ -1321,7 +1321,7 @@ module.exports = plugin.defineWindow((ctx) => {
           );
         }
         if (!visible.Get()) {
-          content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint" }));
+          content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint", w: "full", wrap: true }));
         }
       } else if (active && active.meters) {
         content.push(ui.text(active.label, { size: 12, color: "text-muted" }));
@@ -1350,9 +1350,9 @@ module.exports = plugin.defineWindow((ctx) => {
           );
         }
         if (active.stale) {
-          content.push(ui.text(I18n.T("details.providerStale"), { size: 11, color: "status-danger" }));
+          content.push(ui.text(I18n.T("details.providerStale"), { size: 11, color: "status-danger", w: "full", wrap: true }));
         }
-        content.push(ui.text(I18n.T("details.goOnlyAlerts"), { size: 11, color: "text-faint" }));
+        content.push(ui.text(I18n.T("details.goOnlyAlerts"), { size: 11, color: "text-faint", w: "full", wrap: true }));
         if (state.providersUpdatedAt > 0) {
           content.push(
             ui.text(I18n.T("details.updated", { time: I18n.Date(state.providersUpdatedAt, "dateTime") }), {
@@ -1362,7 +1362,7 @@ module.exports = plugin.defineWindow((ctx) => {
           );
         }
         if (!visible.Get()) {
-          content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint" }));
+          content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint", w: "full", wrap: true }));
         }
       }
 

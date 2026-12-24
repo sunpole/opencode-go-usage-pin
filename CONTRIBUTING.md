@@ -61,7 +61,7 @@ Use **Settings → Extensions → Plugins → Reload** otherwise.
 | `gui/locales/*.json` | UI strings (English and Russian) |
 | `src/server.mjs` | Server part: registers the `goUsagePin` RPC (`getLimits`) |
 | `src/rpc.mjs` | RPC contract and output schema |
-| `src/provider-limits.mjs` | White-only local availability check: only inspects active OpenCode connections; no network, no token resolution |
+| `src/provider-limits.mjs` | Provider adapters: CommandCode CLI API with active key; ChatGPT via local official Codex CLI app-server (`account/rateLimits/read`); no token-file reads or direct ChatGPT URLs |
 | `test-go-usage-pin.js` | Deterministic mock regression suite (30 scenarios, part of `npm test`) |
 | `scripts/sync-version.mjs` | Version sync/check; `package.json` is the single source of truth |
 | `scripts/install.ps1`, `scripts/install.sh` | Local install/uninstall helpers (not shipped in the npm tarball) |
@@ -71,7 +71,7 @@ Use **Settings → Extensions → Plugins → Reload** otherwise.
 - Never edit version numbers by hand in `gui/plugin.toml` or `README.md`; use the version workflow below.
 - Keep the GUI part free of extra runtime dependencies (only the GUI API provided by OpenCode Desktop); the server part uses the pinned `@opencode/plugin` dependency.
 - Do not request new capabilities unless the feature truly needs them; explain why in the PR (`server-rpc` is needed to call the plugin's own server RPC).
-- White-only policy: automatic numeric limits come only from OpenCode's documented `/api/experimental/usage/limits` for OpenCode Go. Never add undocumented/internal provider endpoints (`/alpha/...`, `chatgpt.com/backend-api/wham/usage`), never resolve credentials (`connection.resolve`), never read token files (`~/.codex/auth.json`) and never log, return or store tokens. Providers without an official limits API are shown honestly as unavailable with links to their official pages only.
+- Provider policy: automatic numeric limits come from OpenCode's documented `/api/experimental/usage/limits` (OpenCode Go), the CommandCode CLI billing API (`/alpha/...`) with the active OpenCode `commandcode` key, and the locally installed official Codex CLI app-server (`account/rateLimits/read`) for ChatGPT. Never read Codex token files (`~/.codex/auth.json`), never call ChatGPT backend URLs directly from the plugin, never resolve OpenAI credentials, and never log/return/store tokens. Tokens go only to `https://api.commandcode.ai` with redirects refused; errors must be short safe strings. Unavailable providers are shown honestly with the official ChatGPT Settings → Usage page or CommandCode docs.
 - Threshold alerts currently apply to OpenCode Go only.
 - Preserve compatibility with existing stores (`visible`, `alertsEnabled`, `alerts`); `selectedProvider` is additive. Users must not need to reconfigure after an update.
 - User-facing strings belong in both locale files; new keys must exist in both.
