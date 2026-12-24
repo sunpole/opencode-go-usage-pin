@@ -18,6 +18,11 @@ const ALERT_CLAIM_TTL_MS = 7 * 86400 * 1000;
 const MAX_ALERT_CLAIMS = 128;
 const PROVIDER_RPC_ID = "goUsagePin";
 const PROVIDER_RPC_METHOD = "getLimits";
+// Exact official pages the user can open themselves. Provider responses never supply these URLs.
+const OFFICIAL_LINKS = {
+  openai: { url: "https://chatgpt.com/settings/usage", labelKey: "action.openaiUsage" },
+  commandcode: { url: "https://commandcode.ai/docs/resources/usage-limits", labelKey: "action.commandCodeUsage" },
+};
 
 module.exports = plugin.defineWindow((ctx) => {
   const I18n = ctx.GetService("I18n");
@@ -226,6 +231,10 @@ module.exports = plugin.defineWindow((ctx) => {
         const error =
           typeof item.error === "string" && item.error ? item.error.slice(0, 160) : I18n.T("status.error");
         providers.push({ id, label, status: "error", meters: null, stale: false, error });
+      } else if (item.status === "unavailable") {
+        const reason =
+          typeof item.error === "string" && item.error ? item.error.slice(0, 160) : "no_official_usage_api";
+        providers.push({ id, label, status: "unavailable", meters: null, stale: false, error: reason });
       } else {
         providers.push({ id, label, status: item.status, meters: null, stale: false, error: "" });
       }
@@ -259,6 +268,15 @@ module.exports = plugin.defineWindow((ctx) => {
             error: p.error || I18n.T("status.error"),
           });
         }
+      } else if (p.status === "unavailable") {
+        out.push({
+          id: p.id,
+          label: p.label,
+          status: "unavailable",
+          meters: null,
+          stale: false,
+          error: p.error || "no_official_usage_api",
+        });
       }
     }
     return out;
@@ -737,18 +755,32 @@ module.exports = plugin.defineWindow((ctx) => {
     const go = goProvider();
     if (go) list.push(go);
     for (const p of state.providers) {
-      if (!p || !p.meters) continue;
-      list.push({
-        id: p.id,
-        kind: "server",
-        label: p.label || p.id,
-        status: "ok",
-        stale: p.stale === true,
-        error: p.error || "",
-        meters: p.meters,
-        budgets: [],
-        workspace: null,
-      });
+      if (!p) continue;
+      if (p.meters) {
+        list.push({
+          id: p.id,
+          kind: "server",
+          label: p.label || p.id,
+          status: "ok",
+          stale: p.stale === true,
+          error: p.error || "",
+          meters: p.meters,
+          budgets: [],
+          workspace: null,
+        });
+      } else if (p.status === "unavailable") {
+        list.push({
+          id: p.id,
+          kind: "server",
+          label: p.label || p.id,
+          status: "unavailable",
+          stale: false,
+          error: p.error || "no_official_usage_api",
+          meters: null,
+          budgets: [],
+          workspace: null,
+        });
+      }
     }
     if (list.length === 0) list.push(goPlaceholder());
     return list;
@@ -1002,6 +1034,30 @@ module.exports = plugin.defineWindow((ctx) => {
         items.push(ui.text(I18n.T("status.signedOut"), { size: 12, color: "text-muted", noWrap: true, truncate: true, shrink: true, minW: 0 }));
       } else if (active && active.kind === "go" && state.error) {
         items.push(ui.text(I18n.T("status.error"), { size: 12, color: "status-danger", noWrap: true, truncate: true, shrink: true, minW: 0 }));
+      } else if (active && active.status === "unavailable") {
+        items.push(
+          ui.row(
+            {
+              key: "unavailable-status",
+              h: 24,
+              px: 6,
+              gap: 6,
+              align: "center",
+              radius: 4,
+              hover: "surface-hover",
+              hoverTransition: "instant",
+              cursor: "pointer",
+              onPress: view.Handler(() => openUsage()),
+            },
+            [
+              ui.text(I18n.T("status.noOfficialApi"), {
+                size: 12,
+                color: "text-muted",
+                noWrap: true,
+              }),
+            ],
+          ),
+        );
       } else {
         items.push(ui.text(I18n.T("status.loading"), { size: 12, color: "text-muted", noWrap: true }));
       }
@@ -1246,6 +1302,27 @@ module.exports = plugin.defineWindow((ctx) => {
             content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint" }));
           }
         }
+      } else if (active && active.status === "unavailable") {
+        content.push(ui.text(active.label, { size: 12, color: "text-muted" }));
+        const reasonKey =
+          active.id === "openai"
+            ? "details.chatgptNoOfficialApi"
+            : active.id === "commandcode"
+              ? "details.commandCodeNoOfficialApi"
+              : "details.providerNoOfficialApi";
+        content.push(ui.text(I18n.T(reasonKey), { size: 13, color: "text-base" }));
+        content.push(ui.text(I18n.T("details.whiteOnlyNote"), { size: 11, color: "text-faint" }));
+        if (state.providersUpdatedAt > 0) {
+          content.push(
+            ui.text(I18n.T("details.updated", { time: I18n.Date(state.providersUpdatedAt, "dateTime") }), {
+              size: 11,
+              color: "text-faint",
+            }),
+          );
+        }
+        if (!visible.Get()) {
+          content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint" }));
+        }
       } else if (active && active.meters) {
         content.push(ui.text(active.label, { size: 12, color: "text-muted" }));
         const meters = [];
@@ -1312,6 +1389,22 @@ module.exports = plugin.defineWindow((ctx) => {
             }),
           }),
         );
+      }
+      if (active && active.kind === "server" && active.status === "unavailable") {
+        const link = OFFICIAL_LINKS[active.id];
+        if (link) {
+          actions.push(
+            ui.button({
+              text: I18n.T(link.labelKey),
+              icon: "globe",
+              variant: "ghost",
+              size: "small",
+              onPress: view.Handler(() => {
+                System.OpenExternal(link.url);
+              }),
+            }),
+          );
+        }
       }
       actions.push(ui.spacer({ grow: 1 }));
       actions.push(

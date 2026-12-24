@@ -792,344 +792,181 @@ async function run() {
     console.log("PASS 23 shared alert claims prevent cross-window duplicate alerts");
   }
 
-  // 24. OpenAI ChatGPT payload parsing: duration-based windows, resets, validation
+  // 24. White-only server service: inspects local connections, never resolves tokens or calls provider APIs
   {
-    const NOW = Date.parse("2026-09-01T12:00:00.000Z");
-    const NOW_S = Math.floor(NOW / 1000);
-    const jwt = (payload) =>
-      `eyJhbGciOiJFZERTQSJ9.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.c2ln`;
-    const pro = {
-      plan_type: "pro",
-      rate_limit: {
-        allowed: true,
-        primary_window: { used_percent: 12, limit_window_seconds: 18000, reset_at: NOW_S + 7200 },
-        secondary_window: { used_percent: 38, limit_window_seconds: 604800, reset_at: NOW_S + 500000 },
-      },
-    };
-    const parsed = providerLimits.parseOpenAIUsage(pro, NOW);
-    assert.equal(parsed.rolling.percent, 12);
-    assert.equal(parsed.rolling.resetsAt, (NOW_S + 7200) * 1000);
-    assert.equal(parsed.rolling.limited, false);
-    assert.equal(parsed.weekly.percent, 38);
-    assert.equal(parsed.weekly.resetsAt, (NOW_S + 500000) * 1000);
-
-    const weeklyOnly = providerLimits.parseOpenAIUsage(
-      { rate_limit: { primary_window: { used_percent: 66, limit_window_seconds: 604800, reset_at: NOW_S + 100000 }, secondary_window: null } },
-      NOW,
-    );
-    assert.equal(weeklyOnly.rolling, undefined, "weekly-only plan must not mislabel weekly as rolling");
-    assert.equal(weeklyOnly.weekly.percent, 66);
-
-    const reordered = providerLimits.parseOpenAIUsage(
-      {
-        rate_limit: {
-          primary_window: { used_percent: 41, limit_window_seconds: 604800 },
-          secondary_window: { used_percent: 7, limit_window_seconds: 18000 },
-        },
-      },
-      NOW,
-    );
-    assert.equal(reordered.rolling.percent, 7);
-    assert.equal(reordered.weekly.percent, 41);
-
-    const numeric = providerLimits.parseOpenAIUsage(
-      {
-        rate_limit: {
-          allowed: false,
-          primary_window: { used_percent: "27.5", limit_window_seconds: "18000", reset_after_seconds: 100 },
-        },
-      },
-      NOW,
-    );
-    assert.equal(numeric.rolling.percent, 27.5);
-    assert.equal(numeric.rolling.resetsAt, NOW + 100000);
-    assert.equal(numeric.rolling.limited, true, "allowed:false marks the window limited");
-    assert.equal(providerLimits.parseOpenAIUsage({}, NOW), null);
-    assert.equal(
-      providerLimits.parseOpenAIUsage({ rate_limit: { primary_window: { used_percent: 150, limit_window_seconds: 18000 } } }, NOW).rolling.limited,
-      true,
-    );
-
-    const credWithMetadata = { type: "oauth", access: "opaque-token", metadata: { accountID: "acct_meta" } };
-    assert.equal(providerLimits.accountIdFromCredential(credWithMetadata), "acct_meta");
-    const credWithJwt = {
-      type: "oauth",
-      access: jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct_jwt" } }),
-    };
-    assert.equal(providerLimits.accountIdFromCredential(credWithJwt), "acct_jwt");
-    assert.equal(providerLimits.accountIdFromCredential({ type: "key", key: "sk-test" }), undefined);
-    console.log("PASS 24 OpenAI ChatGPT payload parsing and credential helpers");
-  }
-
-  // 25. CommandCode payload parsing: org scope, 5h/weekly windows and derived monthly
-  {
-    const T1 = BASE_NOW + 5 * 3600 * 1000;
-    const T2 = BASE_NOW + 6 * 86400 * 1000;
-    assert.deepEqual(providerLimits.parseCommandCodeWhoami({ success: true, data: { org: { id: "org_1" } } }), { orgId: "org_1" });
-    assert.deepEqual(providerLimits.parseCommandCodeWhoami({ data: { org: "org_2", success: true } }), { orgId: "org_2" });
-    assert.deepEqual(providerLimits.parseCommandCodeWhoami({ success: true, user: { id: "user_1" } }), {});
-    assert.equal(providerLimits.parseCommandCodeWhoami({ success: false, user: { id: "user_1" } }), null);
-    assert.equal(providerLimits.parseCommandCodeWhoami({ success: true, org: {} }), null);
-
-    const credits = {
-      windowLimits: {
-        fiveHour: { used: 50, cap: 200, resetAt: T1 },
-        weekly: { used: "100", cap: "1000", resetAt: String(T2) },
-      },
-      credits: { monthlyCredits: 10, purchasedCredits: 5, freeCredits: 0 },
-    };
-    const meters = providerLimits.parseCommandCodeLimits(credits, { totalCost: 5 });
-    assert.equal(meters.rolling.percent, 25);
-    assert.equal(meters.rolling.limited, false);
-    assert.equal(meters.rolling.resetsAt, T1);
-    assert.equal(meters.weekly.percent, 10);
-    assert.equal(meters.weekly.resetsAt, T2);
-    assert.equal(meters.monthly.percent, 25);
-    assert.equal(meters.monthly.limited, false);
-    assert.equal("resetsAt" in meters.monthly, false, "CommandCode monthly reset time is unknown and must be omitted");
-
-    const noSummary = providerLimits.parseCommandCodeLimits(credits, null);
-    assert.equal(noSummary.monthly, undefined, "monthly is omitted when the summary cannot be read");
-    assert.ok(noSummary.rolling && noSummary.weekly);
-
-    const exhausted = providerLimits.parseCommandCodeLimits(
-      { windowLimits: { fiveHour: { used: 250, cap: 200, resetAt: T1 }, weekly: { used: 0, cap: 0 } } },
-      null,
-    );
-    assert.equal(exhausted.rolling.percent, 100, "used above cap clamps to 100%");
-    assert.equal(exhausted.rolling.limited, true);
-    assert.equal(exhausted.weekly, undefined, "zero cap window is skipped");
-    assert.equal(providerLimits.parseCommandCodeLimits({ windowLimits: {} }, null), null);
-    console.log("PASS 25 CommandCode payload parsing and derived monthly window");
-  }
-
-  // 26. Server limits service: active connections, official hosts, org scope, cache, no secret leaks
-  {
-    const T1 = BASE_NOW + 5 * 3600 * 1000;
-    const T2 = BASE_NOW + 6 * 86400 * 1000;
-    const NOW = Date.parse("2026-09-01T12:00:00.000Z");
-    const NOW_S = Math.floor(NOW / 1000);
-    const fetchCalls = [];
-    const response = (status, body) => ({ status, json: async () => body });
+    const activeCalls = [];
+    let resolveCalls = 0;
     const ctx = {
       integration: {
         connection: {
           active: async (id) => {
-            if (id === "commandcode") return { type: "credential", id: "c1", method: "key" };
-            if (id === "openai") return { type: "credential", id: "o1", method: "oauth" };
+            activeCalls.push(id);
+            if (id === "commandcode") return { type: "credential", id: "c", method: "key" };
+            if (id === "openai") return { type: "credential", id: "o", method: "oauth" };
             return undefined;
           },
-          resolve: async (conn) => {
-            if (conn.id === "c1") return { type: "key", key: "cc-secret-token" };
-            return { type: "oauth", access: "oa-secret-access", metadata: { accountID: "acct_live" } };
+          resolve: async () => {
+            resolveCalls++;
+            throw new Error("must not resolve credentials");
           },
         },
       },
     };
-    const fetchImpl = async (url, opts) => {
-      fetchCalls.push({ url, method: opts.method, headers: { ...opts.headers }, redirect: opts.redirect });
-      if (url === "https://api.commandcode.ai/alpha/whoami?limits=1") {
-        return response(200, { success: true, data: { org: { id: "org_abc" } } });
-      }
-      if (url === "https://api.commandcode.ai/alpha/billing/credits?orgId=org_abc") {
-        return response(200, {
-          windowLimits: { fiveHour: { used: 40, cap: 100, resetAt: T1 }, weekly: { used: 20, cap: 100, resetAt: T2 } },
-          credits: { monthlyCredits: 30, purchasedCredits: 0, freeCredits: 10 },
-        });
-      }
-      if (url === "https://api.commandcode.ai/alpha/usage/summary?orgId=org_abc") {
-        return response(200, { totalCredits: 10 });
-      }
-      if (url === "https://chatgpt.com/backend-api/wham/usage") {
-        return response(200, {
-          rate_limit: {
-            allowed: true,
-            primary_window: { used_percent: 12, limit_window_seconds: 18000, reset_at: NOW_S + 7200 },
-            secondary_window: { used_percent: 38, limit_window_seconds: 604800, reset_at: NOW_S + 500000 },
-          },
-        });
-      }
-      throw new Error("unexpected url " + url);
-    };
-    let fakeNow = 1000000;
-    const service = providerLimits.createLimitsService(ctx, {
-      fetchImpl,
-      now: () => fakeNow,
-      timeoutMs: 1000,
-    });
+    let fakeNow = 500000;
+    const service = providerLimits.createLimitsService(ctx, { now: () => fakeNow, cacheMs: 30000 });
     const snap = await service.getLimits({ refresh: false });
     assert.equal(typeof snap.fetchedAt, "number");
-    const cc = snap.providers.find((p) => p.id === "commandcode");
-    const oa = snap.providers.find((p) => p.id === "openai");
-    assert.equal(cc.status, "ok");
-    assert.equal(cc.meters.rolling.percent, 40);
-    assert.equal(cc.meters.weekly.percent, 20);
-    assert.equal(cc.meters.monthly.percent, 20); // 10 / (30 + 0 + 10 + 10)
-    assert.equal(oa.status, "ok");
-    assert.equal(oa.meters.rolling.percent, 12);
-    assert.equal(oa.meters.weekly.percent, 38);
-    assert.equal(fetchCalls.length, 4, "whoami + credits + summary + chatgpt usage");
-    const ccCalls = fetchCalls.filter((c) => c.url.includes("commandcode"));
-    assert.ok(ccCalls.every((c) => c.url.includes("orgId=org_abc") || c.url.endsWith("/alpha/whoami?limits=1")));
-    assert.ok(ccCalls.every((c) => c.headers.Authorization === "Bearer cc-secret-token"));
-    const oaCall = fetchCalls.find((c) => c.url.includes("chatgpt.com"));
-    assert.equal(oaCall.headers.Authorization, "Bearer oa-secret-access");
-    assert.equal(oaCall.headers["ChatGPT-Account-Id"], "acct_live");
-    assert.equal(oaCall.method, "GET");
-    assert.equal(oaCall.redirect, "error");
-    assert.equal(ccCalls[0].redirect, "error");
-    assert.ok(!JSON.stringify(snap).includes("cc-secret-token"));
-    assert.ok(!JSON.stringify(snap).includes("oa-secret-access"));
-
+    assert.deepEqual(snap.providers.map((p) => p.id), ["commandcode", "openai"]);
+    for (const p of snap.providers) {
+      assert.equal(p.status, "unavailable");
+      assert.equal(p.error, providerLimits.UNAVAILABLE_REASON);
+      assert.equal("meters" in p, false, "white-only service must not fabricate limit meters");
+    }
+    assert.equal(resolveCalls, 0, "credentials/tokens must never be resolved");
+    assert.deepEqual(activeCalls, ["commandcode", "openai"]);
     await service.getLimits({ refresh: false });
-    assert.equal(fetchCalls.length, 4, "second non-refresh call uses the cache");
+    assert.equal(activeCalls.length, 2, "cache is used within 30 seconds");
     fakeNow += 30000;
     await service.getLimits({ refresh: false });
-    assert.equal(fetchCalls.length, 8, "cache expires after 30 seconds");
+    assert.equal(activeCalls.length, 4, "cache expires after 30 seconds");
     await service.getLimits({ refresh: true });
-    assert.equal(fetchCalls.length, 12, "refresh bypasses the cache");
-    console.log("PASS 26 server service connections, official hosts, org scope, cache and secret safety");
+    assert.equal(activeCalls.length, 6, "refresh bypasses the cache");
+    console.log("PASS 24 white-only service reports connected providers without resolving credentials");
   }
 
-  // 27. Server limits service: missing providers, OpenAI API key, errors and sanitized exceptions
+  // 25. White-only server service: missing/failing connections degrade safely; no network or token access
   {
-    let fetchCalls = 0;
-    const response = (status, body) => ({ status, json: async () => body });
-    const baseCtx = (connections, credentials) => ({
+    const empty = providerLimits.createLimitsService({}, { now: () => 1000 });
+    const snap = await empty.getLimits({ refresh: true });
+    assert.deepEqual(snap.providers, []);
+    let calls = 0;
+    const failing = {
       integration: {
         connection: {
-          active: async (id) => connections[id],
-          resolve: async (conn) => credentials[conn.id],
+          active: async () => {
+            calls++;
+            throw new Error("boom");
+          },
+          resolve: async () => {
+            throw new Error("must not resolve");
+          },
         },
       },
-    });
-
-    const noConn = providerLimits.createLimitsService(baseCtx({}, {}), {
-      fetchImpl: async () => {
-        fetchCalls++;
-        return response(200, {});
-      },
-      now: () => 1000,
-    });
-    const missing = await noConn.getLimits({ refresh: true });
-    assert.equal(missing.providers.every((p) => p.status === "missing"), true);
-    assert.equal(fetchCalls, 0, "unconnected providers must not trigger requests");
-
-    const keyCtx = baseCtx(
-      { commandcode: { type: "credential", id: "c", method: "key" }, openai: { type: "credential", id: "o", method: "key" } },
-      {
-        c: { type: "key", key: "cc-secret" },
-        o: { type: "key", key: "sk-openai-secret" },
-      },
+    };
+    const failSnap = await providerLimits
+      .createLimitsService(failing, { now: () => 1000 })
+      .getLimits({ refresh: true });
+    assert.deepEqual(failSnap.providers, []);
+    assert.equal(calls, 2);
+    const providerText = fs.readFileSync(path.join(__dirname, "src", "provider-limits.mjs"), "utf8");
+    assert.equal(/\bfetch\s*\(/.test(providerText), false, "service must not perform network requests");
+    assert.equal(
+      /Authorization|Bearer|api\.commandcode\.ai|wham\/usage|\/alpha\/|auth\.json|connection\.resolve/.test(providerText),
+      false,
+      "service must not contain provider endpoints, token reading or credential resolution",
     );
-    const requested = [];
-    const keyService = providerLimits.createLimitsService(keyCtx, {
-      fetchImpl: async (url) => {
-        requested.push(url);
-        if (url.includes("whoami")) return response(200, { success: true, user: { id: "u1" } });
-        if (url.includes("billing/credits")) return response(200, { windowLimits: { fiveHour: { used: 1, cap: 10, resetAt: 1234567890123 } } });
-        if (url.includes("usage/summary")) return response(200, { totalCredits: 1 });
-        throw new Error("unexpected url " + url);
-      },
-      now: () => 1000,
-    });
-    const keySnap = await keyService.getLimits({ refresh: true });
-    const keyOa = keySnap.providers.find((p) => p.id === "openai");
-    assert.equal(keyOa.status, "unavailable", "OpenAI API key has no ChatGPT subscription quota");
-    assert.ok(!requested.some((u) => u.includes("chatgpt.com")), "API key must never reach the ChatGPT usage endpoint");
-    const keyCc = keySnap.providers.find((p) => p.id === "commandcode");
-    assert.equal(keyCc.status, "ok");
-    assert.ok(requested.some((u) => u === "https://api.commandcode.ai/alpha/billing/credits"), "personal accounts omit orgId");
+    console.log("PASS 25 white-only service degrades safely without network, endpoints or token access");
+  }
 
-    const tsCtx = baseCtx(
-      { openai: { type: "credential", id: "ts", method: "oauth" } },
-      { ts: { type: "oauth", methodID: "chatgpt-token-sharing", access: "ts-secret", metadata: { clientID: "x" } } },
+  // 26. GUI white-only unavailable providers: honest tabs, explanations and official links only
+  {
+    const rpcPayload = {
+      fetchedAt: BASE_NOW,
+      providers: [
+        { id: "commandcode", label: "CommandCode", status: "unavailable", error: "no_official_usage_api" },
+        { id: "openai", label: "ChatGPT", status: "unavailable", error: "no_official_usage_api" },
+      ],
+    };
+    const inst = createInstance({ rpc: async () => ({ ok: true, json: { output: rpcPayload } }) });
+    await tick();
+    let tree = inst.slot.render(inst.view, {});
+    let tabs = inst.collect(tree).filter((n) => n.__ui === "tabs");
+    assert.equal(tabs.length, 1);
+    assert.deepEqual(
+      tabs[0].args[0].items.map((i) => i.id),
+      ["opencode-go", "commandcode", "openai"],
     );
-    let tsFetches = 0;
-    const tsService = providerLimits.createLimitsService(tsCtx, {
-      fetchImpl: async () => {
-        tsFetches++;
-        return response(200, {});
-      },
-      now: () => 1000,
-    });
-    const tsSnap = await tsService.getLimits({ refresh: true });
-    const tsOa = tsSnap.providers.find((p) => p.id === "openai");
-    assert.equal(tsOa.status, "unavailable", "Sign in with ChatGPT does not expose usage limits");
-    assert.equal(tsFetches, 0, "token-sharing credential must not call the wham/usage endpoint");
-    assert.ok(!JSON.stringify(tsSnap).includes("ts-secret"));
-
-    const legacyCtx = baseCtx(
-      { openai: { type: "credential", id: "lo", method: "oauth" } },
-      { lo: { type: "oauth", methodID: "chatgpt-browser", access: "legacy-secret", metadata: { accountID: "acct_legacy" } } },
+    assert.deepEqual(
+      tabs[0].args[0].items.map((i) => i.label),
+      ["OpenCode Go", "CommandCode", "ChatGPT"],
     );
-    let legacyFetches = 0;
-    const legacyService = providerLimits.createLimitsService(legacyCtx, {
-      fetchImpl: async () => {
-        legacyFetches++;
-        return response(401, { error: { type: "rejected_by_access_enforcement", code: "no_matching_rule" } });
-      },
-      now: () => 1000,
-    });
-    const legacySnap = await legacyService.getLimits({ refresh: true });
-    const legacyOa = legacySnap.providers.find((p) => p.id === "openai");
-    assert.equal(legacyFetches, 1, "legacy OAuth calls wham/usage with the account id");
-    assert.equal(legacyOa.status, "unavailable", "access-enforcement 401 means the sign-in method has no usage access");
-    assert.ok(!JSON.stringify(legacySnap).includes("legacy-secret"));
-
-    const failureCtx = baseCtx(
-      { commandcode: { type: "credential", id: "c", method: "key" }, openai: { type: "credential", id: "o", method: "oauth" } },
-      {
-        c: { type: "key", key: "cc-secret-2" },
-        o: { type: "oauth", access: "oa-secret-2", metadata: { accountID: "acct_err" } },
-      },
+    tabs[0].args[0].onChange({ value: "commandcode" });
+    assert.equal(inst.stores.selectedProvider, "commandcode");
+    tree = inst.slot.render(inst.view, {});
+    let texts = inst.allTexts(tree);
+    assert.ok(
+      texts.includes("Нет официального API лимитов"),
+      "bar must state limits are not available by official API: " + JSON.stringify(texts),
     );
-    let mode = "whoami-false";
-    const requested2 = [];
-    const failureService = providerLimits.createLimitsService(failureCtx, {
-      fetchImpl: async (url) => {
-        requested2.push(url);
-        if (mode === "whoami-false") {
-          if (url.includes("whoami")) return response(200, { success: false, error: "not allowed" });
-          return response(401, {});
-        }
-        if (mode === "credits-500") {
-          if (url.includes("whoami")) return response(200, { success: true, user: { id: "u" } });
-          if (url.includes("billing/credits")) return response(500, {});
-          return response(500, {});
-        }
-        if (mode === "openai-401") {
-          if (url.includes("whoami")) return response(200, { success: true, user: { id: "u" } });
-          if (url.includes("billing/credits")) return response(200, { windowLimits: { fiveHour: { used: 1, cap: 10 } } });
-          if (url.includes("usage/summary")) return response(200, { totalCost: 1 });
-          return response(401, {});
-        }
-        throw Object.assign(new Error("network exploded with cc-secret-2"), { name: "TypeError" });
-      },
-      now: () => 1000,
+    assert(!texts.includes("$0 / $10"), "Go Console budget is not shown for CommandCode");
+    const ccDetails = inst.dialog.render(inst.view, {});
+    const ccTexts = inst.allTexts(ccDetails);
+    assert.ok(ccTexts.some((t) => t.includes("У CommandCode нет официального API лимитов")));
+    assert.ok(ccTexts.some((t) => t.includes("работает только с официальными API")));
+    const ccLink = inst
+      .collect(ccDetails)
+      .filter((n) => n.__ui === "button")
+      .find((b) => b.args[0].text === "Открыть документацию CommandCode");
+    assert.ok(ccLink, "CommandCode docs button expected");
+    ccLink.args[0].onPress();
+    assert.equal(inst.calls.external[0], "https://commandcode.ai/docs/resources/usage-limits");
+
+    const openAiTab = inst.collect(tree).filter((n) => n.__ui === "tabs")[0].args[0];
+    openAiTab.onChange({ value: "openai" });
+    assert.equal(inst.stores.selectedProvider, "openai");
+    const oaDetails = inst.dialog.render(inst.view, {});
+    const oaTexts = inst.allTexts(oaDetails);
+    assert.ok(oaTexts.some((t) => t.includes("У OpenAI нет официального API")));
+    const oaLink = inst
+      .collect(oaDetails)
+      .filter((n) => n.__ui === "button")
+      .find((b) => b.args[0].text === "Открыть ChatGPT → Использование");
+    assert.ok(oaLink, "ChatGPT official usage link expected");
+    oaLink.args[0].onPress();
+    assert.equal(inst.calls.external[1], "https://chatgpt.com/settings/usage");
+    const oaBar = inst.allTexts(inst.slot.render(inst.view, {}));
+    assert.ok(oaBar.includes("Нет официального API лимитов"));
+    assert.equal(inst.calls.toast.length, 0);
+
+    const persisted = createInstance({
+      rpc: async () => ({ ok: true, json: { output: rpcPayload } }),
+      initialStores: { visible: true, alertsEnabled: true, alerts: {}, selectedProvider: "openai" },
     });
-    const whoamiFail = await failureService.getLimits({ refresh: true });
-    assert.equal(whoamiFail.providers.find((p) => p.id === "commandcode").status, "error");
-    assert.equal(requested2.filter((u) => u.includes("billing/credits")).length, 0, "whoami failure must not query billing");
-    assert.equal(whoamiFail.providers.find((p) => p.id === "openai").status, "error");
-    assert.equal(whoamiFail.providers.find((p) => p.id === "openai").error, "unauthorized");
+    await tick();
+    const pTabs = persisted.collect(persisted.slot.render(persisted.view, {})).filter((n) => n.__ui === "tabs");
+    assert.equal(pTabs[0].args[0].value, "openai", "unavailable provider selection persists in Store");
+    console.log("PASS 26 white-only GUI shows unavailable providers honestly with official links only");
+  }
 
-    mode = "credits-500";
-    const creditsFail = await failureService.getLimits({ refresh: true });
-    assert.equal(creditsFail.providers.find((p) => p.id === "commandcode").error, "HTTP 500");
-    assert.equal(creditsFail.providers.find((p) => p.id === "openai").error, "HTTP 500");
-
-    mode = "openai-401";
-    const openaiFail = await failureService.getLimits({ refresh: true });
-    assert.equal(openaiFail.providers.find((p) => p.id === "commandcode").status, "ok");
-    assert.equal(openaiFail.providers.find((p) => p.id === "openai").error, "unauthorized");
-
-    mode = "throw";
-    const thrown = await failureService.getLimits({ refresh: true });
-    assert.equal(thrown.providers.find((p) => p.id === "commandcode").error, "network error");
-    assert.equal(thrown.providers.find((p) => p.id === "openai").error, "network error");
-    assert.ok(!JSON.stringify(thrown).includes("cc-secret-2"));
-    console.log("PASS 27 missing providers, API-key OpenAI, error mapping and sanitized exceptions");
+  // 27. White-only source guard: no undocumented provider endpoints, token files or credential resolution
+  {
+    const files = ["gui/init.js", "src/provider-limits.mjs", "src/rpc.mjs", "src/server.mjs"];
+    const text = files.map((f) => fs.readFileSync(path.join(__dirname, f), "utf8")).join("\n");
+    for (const forbidden of [
+      "api.commandcode.ai",
+      "chatgpt.com/backend-api",
+      "wham/usage",
+      "/alpha/",
+      "/internal/billing",
+      ".codex/auth.json",
+      "Authorization",
+      "Bearer ",
+    ]) {
+      assert.equal(text.includes(forbidden), false, "white-only sources must not contain " + forbidden);
+    }
+    const providerText = fs.readFileSync(path.join(__dirname, "src", "provider-limits.mjs"), "utf8");
+    assert.equal(
+      /connection\.resolve|requestJson|\bfetch\s*\(/.test(providerText),
+      false,
+      "provider service must not fetch or resolve credentials",
+    );
+    const guiText = fs.readFileSync(PLUGIN, "utf8");
+    assert.ok(guiText.includes('"https://chatgpt.com/settings/usage"'));
+    assert.ok(guiText.includes('"https://commandcode.ai/docs/resources/usage-limits"'));
+    assert.ok(guiText.includes("isAllowedConsoleUrl"));
+    const rpcText = fs.readFileSync(path.join(__dirname, "src", "rpc.mjs"), "utf8");
+    assert.ok(rpcText.includes('"unavailable"'));
+    console.log("PASS 27 white-only source guard: no gray endpoints, token files or credential resolution");
   }
 
   // 28. GUI provider switcher: tabs, selection persistence, RPC refresh and provider-specific details

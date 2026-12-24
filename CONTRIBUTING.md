@@ -61,7 +61,7 @@ Use **Settings → Extensions → Plugins → Reload** otherwise.
 | `gui/locales/*.json` | UI strings (English and Russian) |
 | `src/server.mjs` | Server part: registers the `goUsagePin` RPC (`getLimits`) |
 | `src/rpc.mjs` | RPC contract and output schema |
-| `src/provider-limits.mjs` | Pure provider adapters/normalizers (OpenCode Go via GUI endpoint; CommandCode and ChatGPT over active OpenCode connections) |
+| `src/provider-limits.mjs` | White-only local availability check: only inspects active OpenCode connections; no network, no token resolution |
 | `test-go-usage-pin.js` | Deterministic mock regression suite (30 scenarios, part of `npm test`) |
 | `scripts/sync-version.mjs` | Version sync/check; `package.json` is the single source of truth |
 | `scripts/install.ps1`, `scripts/install.sh` | Local install/uninstall helpers (not shipped in the npm tarball) |
@@ -71,8 +71,8 @@ Use **Settings → Extensions → Plugins → Reload** otherwise.
 - Never edit version numbers by hand in `gui/plugin.toml` or `README.md`; use the version workflow below.
 - Keep the GUI part free of extra runtime dependencies (only the GUI API provided by OpenCode Desktop); the server part uses the pinned `@opencode/plugin` dependency.
 - Do not request new capabilities unless the feature truly needs them; explain why in the PR (`server-rpc` is needed to call the plugin's own server RPC).
-- The GUI reads `/api/experimental/usage/limits`; the server reads active OpenCode connections and calls only official provider hosts (`api.commandcode.ai`, `chatgpt.com`) with redirects refused. Never log, return or store tokens; keep validation strict — malformed or partial responses must not overwrite the last good data.
-- Providers that do not report limits (OpenAI API key, `chatgpt-token-sharing` sign-in) must be marked unavailable instead of estimating or inventing numbers; threshold alerts currently apply to OpenCode Go only.
+- White-only policy: automatic numeric limits come only from OpenCode's documented `/api/experimental/usage/limits` for OpenCode Go. Never add undocumented/internal provider endpoints (`/alpha/...`, `chatgpt.com/backend-api/wham/usage`), never resolve credentials (`connection.resolve`), never read token files (`~/.codex/auth.json`) and never log, return or store tokens. Providers without an official limits API are shown honestly as unavailable with links to their official pages only.
+- Threshold alerts currently apply to OpenCode Go only.
 - Preserve compatibility with existing stores (`visible`, `alertsEnabled`, `alerts`); `selectedProvider` is additive. Users must not need to reconfigure after an update.
 - User-facing strings belong in both locale files; new keys must exist in both.
 - Add or update a regression test for every behavior change. `npm test` must pass.

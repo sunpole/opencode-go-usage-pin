@@ -7,7 +7,7 @@ This repository is one of the OpenCode plugins by **Anton Mahomedov (@sunpole)**
 | Plugin | What it does | npm | GitHub |
 |---|---|---|---|
 | **Model Health** | Live AI model health, prices and availability in an OpenCode Desktop side panel | [`opencode-model-health`](https://www.npmjs.com/package/opencode-model-health) | [`sunpole/opencode-model-health`](https://github.com/sunpole/opencode-model-health) |
-| **Go Usage Pin** | Pinned provider usage limits bar (OpenCode Go, CommandCode, ChatGPT) with accurate threshold alerts | [`opencode-go-usage-pin`](https://www.npmjs.com/package/opencode-go-usage-pin) | [`sunpole/opencode-go-usage-pin`](https://github.com/sunpole/opencode-go-usage-pin) |
+| **Go Usage Pin** | Pinned OpenCode Go limits bar with honest connected-provider switcher and accurate threshold alerts | [`opencode-go-usage-pin`](https://www.npmjs.com/package/opencode-go-usage-pin) | [`sunpole/opencode-go-usage-pin`](https://github.com/sunpole/opencode-go-usage-pin) |
 | **AB Lab** | A/B measurement of OpenCode optimization plugins on real projects: local logs, AI-readable report, CLI and MCP | [`opencode-ab-lab`](https://www.npmjs.com/package/opencode-ab-lab) | [`sunpole/opencode-ab-lab`](https://github.com/sunpole/opencode-ab-lab) |
 | **Prompt Fixer** | Proofreads Russian prompts before sending: typos, wrong keyboard layout, spacing and punctuation, with a review panel | [`opencode-prompt-fixer`](https://www.npmjs.com/package/opencode-prompt-fixer) | [`sunpole/opencode-prompt-fixer`](https://github.com/sunpole/opencode-prompt-fixer) |
 
