@@ -4,7 +4,7 @@
 
 **An unofficial GUI + server plugin for the OpenCode Desktop shell** — keeps OpenCode Go usage limits visible in a pinned top bar and adds a provider switcher: **OpenCode Go** (5-hour / weekly / monthly), **CommandCode** (5-hour / weekly / monthly) and **ChatGPT** (5-hour / weekly). GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6 and OpenCode server 2.6.7. OpenCode Desktop itself is developed by the OpenCode team ([opencode.ai](https://opencode.ai)); this plugin is not affiliated with or endorsed by it.
 
-**Status:** public repository, version 1.1.2, MIT License. npm publication: 1.1.1 is the current published release (`latest`, published 2026-12-24); 1.1.2 is prepared and pending publication. Automated tests: 30/30 pass (`npm test`). The plugin is installed in the maintainer's OpenCode profile; real-world stability observation (24–48 hours), a live two-window Desktop race and live Desktop GUI acceptance of 1.1.2 are still pending, while cross-window duplicate alerts are guarded by a shared Store claim ledger and a mock test.
+**Status:** public repository, version 1.1.2, MIT License. npm publication: 1.1.2 is the current release (`latest`, 2026-12-24); 1.1.1 is the previous release. Automated tests: 30/30 pass (`npm test`). The plugin is installed in the maintainer's OpenCode profile; real-world stability observation (24–48 hours), a live two-window Desktop race and live Desktop GUI acceptance of 1.1.2 are still pending, while cross-window duplicate alerts are guarded by a shared Store claim ledger and a mock test.
 
 ## Why use it
 
@@ -24,7 +24,7 @@
 Requires OpenCode Desktop 2.6.6+ and its bundled CLI (`opencode` 2.6.6+), an OpenCode Go account, and an active connection to the OpenCode server:
 
 ```sh
-opencode plugin add opencode-go-usage-pin@1.1.2     # 1.1.2 pending publication; npm latest is 1.1.1
+opencode plugin add opencode-go-usage-pin@1.1.2     # current release
 opencode plugin add github:sunpole/opencode-go-usage-pin   # or directly from GitHub
 ```
 
@@ -121,7 +121,7 @@ Versioning: `package.json` is the single source of truth. After adding a `CHANGE
 
 Небольшой GUI + серверный плагин для оболочки **OpenCode Desktop**: закреплённая верхняя панель лимитов OpenCode Go с переключателем провайдеров: **OpenCode Go** (5 ч / неделя / месяц), **CommandCode** (5 ч / неделя / месяц) и **ChatGPT** (5 ч / неделя). GUI-контракт `1.22`, разработано на OpenCode Desktop 2.6.6 и сервере OpenCode 2.6.7. OpenCode Desktop развивает команда OpenCode ([opencode.ai](https://opencode.ai)); это неофициальный общественный плагин, не связанный с командой OpenCode и не одобренный ею.
 
-**Состояние:** публичный репозиторий, версия 1.1.2, лицензия MIT. В npm опубликована версия 1.1.1 (`latest`, 24.12.2026); 1.1.2 готовится к публикации. Автотесты: 30/30 проходят (`npm test`). Плагин установлен в профиль сопровождающего; ещё не подтверждены 24–48 часов обычной эксплуатации, живая гонка двух окон и живая приёмка GUI 1.1.2 в Desktop.
+**Состояние:** публичный репозиторий, версия 1.1.2, лицензия MIT. В npm опубликована версия 1.1.2 (`latest`, 24.12.2026); 1.1.1 — предыдущий релиз. Автотесты: 30/30 проходят (`npm test`). Плагин установлен в профиль сопровождающего; ещё не подтверждены 24–48 часов обычной эксплуатации, живая гонка двух окон и живая приёмка GUI 1.1.2 в Desktop.
 
 ## Быстрая установка
 
@@ -131,7 +131,7 @@ Versioning: `package.json` is the single source of truth. After adding a `CHANGE
 opencode plugin add opencode-go-usage-pin@1.1.2
 ```
 
-> 1.1.2 готовится к публикации; в npm `latest` пока 1.1.1.
+> 1.1.2 — текущий релиз в npm (`latest`); 1.1.1 — предыдущий.
 
 **Из GitHub (нужен CLI OpenCode 2.6.6+):**
 
@@ -176,7 +176,7 @@ OpenCode Desktop с GUI-контрактом `1.22` (Desktop 2.6.6) и серв�
 - Как помочь проекту и что нужно для PR — [CONTRIBUTING.md](CONTRIBUTING.md); [Code of Conduct](CODE_OF_CONDUCT.md); [SECURITY.md](SECURITY.md); чек-лист релиза — [PUBLISHING.md](PUBLISHING.md).
 - Разработка велась с помощью ИИ: **DeepSeek V4.1 Flash 1214 (Max)** (`deepseek-v4.1-flash`, reasoning effort `max`) — см. [CREDITS.md](CREDITS.md).
 - Лицензия: [MIT](LICENSE). Сопровождающий: [@sunpole](https://github.com/sunpole).
-- В npm опубликована версия 1.1.1 (`latest`, 24.12.2026); 1.1.2 готовится к публикации.
+- В npm опубликована версия 1.1.2 (`latest`, 24.12.2026); 1.1.1 — предыдущий релиз.
 - Версии: единственный источник — `package.json`; `npm run version:sync` обновляет `gui/plugin.toml` и ссылки в README, `npm test` проверяет согласованность (подробнее — в [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ---

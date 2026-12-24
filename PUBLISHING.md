@@ -1,14 +1,14 @@
 # Publication checklist — Go Usage Pin
 
-## Current state (2026-12-25)
+## Current state (2026-12-24)
 
 - Public GitHub repository: <https://github.com/sunpole/opencode-go-usage-pin> (`main`, MIT License).
-- Releases/tags: `v1.0.2`, `v1.0.3`, `v1.0.4`, `v1.1.1` (versions 1.0.0–1.0.1 are documented in `CHANGELOG.md`; they predate the Git history and are not separately tagged; 1.0.5 and 1.1.0 were local-only and were published as 1.1.1).
-- npm package: [`opencode-go-usage-pin@1.1.1`](https://www.npmjs.com/package/opencode-go-usage-pin) (public, `latest` = 1.1.1, published 2026-12-24). `1.1.2` is prepared locally and pending publication; npm `latest` remains `1.1.1`.
+- Releases/tags: `v1.0.2`, `v1.0.3`, `v1.0.4`, `v1.1.1`, `v1.1.2` (versions 1.0.0–1.0.1 are documented in `CHANGELOG.md`; they predate the Git history and are not separately tagged; 1.0.5 and 1.1.0 were not separately released, their commits are in history and their changes were published in later versions).
+- npm package: [`opencode-go-usage-pin@1.1.2`](https://www.npmjs.com/package/opencode-go-usage-pin) (public, `latest` = 1.1.2, published 2026-12-24). `1.1.1` is the previous release.
 - Version `1.1.1` (commit `e265320`, then docs/publication commit `3fe80f2`): white-only release; 30/30 tests PASS; installed in the maintainer's profile from npm `opencode-go-usage-pin@1.1.1`. White-only hid CommandCode limits that had worked in 1.1.0, so 1.1.2 restores them.
-- Local branch `fix/go-usage-pin-all-three-limits` (commit `7d9657c`, from `main` `3fe80f2`) for version `1.1.2`: GUI wrap/full-width fix for the clipped details text; CommandCode limits restored via its CLI billing API (`/alpha/whoami?limits=1`, `/alpha/billing/credits`, `/alpha/usage/summary`) with the active OpenCode `commandcode` key; ChatGPT limits via the locally installed official Codex CLI app-server (`codex app-server --listen stdio://`, JSON-RPC `account/rateLimits/read`) — no `~/.codex/auth.json` reads and no direct `chatgpt.com/backend-api/wham/usage` calls. OpenAI credentials are never resolved; tokens never logged/returned. 30/30 tests PASS. Not yet tagged/pushed/published.
+- Version `1.1.2` (commit `7d9657c`, tag `v1.1.2`, docs/publication commit after release): GUI wrap/full-width fix for the clipped details text; CommandCode limits restored via its CLI billing API (`/alpha/whoami?limits=1`, `/alpha/billing/credits`, `/alpha/usage/summary`) with the active OpenCode `commandcode` key; ChatGPT limits via the locally installed official Codex CLI app-server (`codex app-server --listen stdio://`, JSON-RPC `account/rateLimits/read`) — no `~/.codex/auth.json` reads and no direct `chatgpt.com/backend-api/wham/usage` calls. OpenAI credentials are never resolved; tokens never logged/returned. 30/30 tests PASS; published to GitHub and npm on 2026-12-24.
 - Live check on 2026-12-24 against an isolated OpenCode 2.6.7 server with the local checkout: `POST /api/rpc/goUsagePin/getLimits` → HTTP 200, CommandCode `ok` (5h ≈ 4.1%, weekly ≈ 8.4%, monthly ≈ 4.2%), ChatGPT `ok` from Codex CLI (5h 15%, weekly 31%); OpenCode Go endpoint still returns data via the GUI path. Live Desktop GUI acceptance of 1.1.2 is still pending (1.1.1 screenshot showed clipped details text, fixed in 1.1.2).
-- Install with an `opencode` CLI 2.6.6+: `opencode plugin add opencode-go-usage-pin@1.1.1` (npm) or `opencode plugin add github:sunpole/opencode-go-usage-pin` (GitHub). After 1.1.2 publication use `@1.1.2`.
+- Install with an `opencode` CLI 2.6.6+: `opencode plugin add opencode-go-usage-pin@1.1.2` (npm) or `opencode plugin add github:sunpole/opencode-go-usage-pin` (GitHub).
 - Local install scripts: `scripts/install.ps1` (Windows) and `scripts/install.sh` (macOS/Linux) copy the whole package (`gui`, `src`, `package.json`).
 
 ## Version source of truth
