@@ -4,7 +4,7 @@
 
 **An unofficial GUI + server plugin for the OpenCode Desktop shell** — keeps OpenCode Go usage limits visible in a pinned top bar and adds an honest provider switcher for connected providers. It follows a **white-only** policy: automatic numeric limits come only from OpenCode Go through OpenCode's own server endpoint; CommandCode and ChatGPT are shown as connected but marked unavailable because they have no official limits API (with links to the official ChatGPT Usage page / CommandCode docs). GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6 and OpenCode server 2.6.7. OpenCode Desktop itself is developed by the OpenCode team ([opencode.ai](https://opencode.ai)); this plugin is not affiliated with or endorsed by it.
 
-**Status:** public repository, version 1.1.1, MIT License. npm publication: 1.0.4 is the current published release (`latest`); 1.1.1 is prepared and pending publication. Automated tests: 30/30 pass (`npm test`). The plugin is installed in the maintainer's OpenCode profile; real-world stability observation (24–48 hours), live two-window Desktop race and live Desktop GUI acceptance of the provider switcher are still pending, while cross-window duplicate alerts are guarded by a shared Store claim ledger and a mock test. The plugin makes no direct provider requests, reads no token files and resolves no credentials.
+**Status:** public repository, version 1.1.1, MIT License. npm publication: 1.1.1 is the current published release (`latest`, published 2026-12-24; 15 files, shasum `73f91b6a0cdb4de4353f9cd0a26af15a4639689b`). Automated tests: 30/30 pass (`npm test`). The plugin is installed in the maintainer's OpenCode profile; real-world stability observation (24–48 hours), live two-window Desktop race and live Desktop GUI acceptance of the provider switcher are still pending, while cross-window duplicate alerts are guarded by a shared Store claim ledger and a mock test. The plugin makes no direct provider requests, reads no token files and resolves no credentials.
 
 ## Why use it
 
@@ -24,7 +24,7 @@
 Requires OpenCode Desktop 2.6.6+ and its bundled CLI (`opencode` 2.6.6+), an OpenCode Go account, and an active connection to the OpenCode server:
 
 ```sh
-opencode plugin add opencode-go-usage-pin@1.1.1     # from npm (pending 1.1.1 publication; npm latest is 1.0.4)
+opencode plugin add opencode-go-usage-pin@1.1.1     # from npm (latest 1.1.1)
 opencode plugin add github:sunpole/opencode-go-usage-pin   # or directly from GitHub
 ```
 
@@ -114,7 +114,7 @@ Versioning: `package.json` is the single source of truth. After adding a `CHANGE
 
 Небольшой GUI + серверный плагин для оболочки **OpenCode Desktop**: закреплённая верхняя панель лимитов OpenCode Go с честным переключателем подключённых провайдеров. Плагин следует политике **white-only**: автоматически числовые лимиты берутся только у OpenCode Go через собственный серверный эндпоинт OpenCode; CommandCode и ChatGPT показываются как подключённые, но помечаются «Нет официального API лимитов» (с кнопками открытия официальной страницы ChatGPT → Настройки → Использование и документации CommandCode). OpenCode Desktop развивает команда OpenCode ([opencode.ai](https://opencode.ai)); это неофициальный общественный плагин, не связанный с командой OpenCode и не одобренный ею.
 
-**Состояние:** публичный репозиторий, версия 1.1.1, лицензия MIT. В npm опубликована версия 1.0.4 (`latest`); 1.1.1 готовится к публикации. Автотесты: 30/30 проходят (`npm test`). Плагин установлен в профиль сопровождающего; ещё не подтверждены 24–48 часов обычной эксплуатации, живая гонка двух окон и живая приёмка GUI в Desktop. Плагин не делает прямых запросов к API провайдеров, не читает файлы токенов и не резолвит учётные данные.
+**Состояние:** публичный репозиторий, версия 1.1.1, лицензия MIT. В npm опубликована версия 1.1.1 (`latest`, 24.12.2026). Автотесты: 30/30 проходят (`npm test`). Плагин установлен в профиль сопровождающего; ещё не подтверждены 24–48 часов обычной эксплуатации, живая гонка двух окон и живая приёмка GUI в Desktop. Плагин не делает прямых запросов к API провайдеров, не читает файлы токенов и не резолвит учётные данные.
 
 ## Быстрая установка
 
@@ -124,7 +124,7 @@ Versioning: `package.json` is the single source of truth. After adding a `CHANGE
 opencode plugin add opencode-go-usage-pin@1.1.1
 ```
 
-> 1.1.1 готовится к публикации; в npm `latest` пока 1.0.4.
+> 1.1.1 опубликована в npm (`latest`, 24.12.2026).
 
 **Из GitHub (нужен CLI OpenCode 2.6.6+):**
 
@@ -166,7 +166,7 @@ opencode plugin add github:sunpole/opencode-go-usage-pin
 - Как помочь проекту и что нужно для PR — [CONTRIBUTING.md](CONTRIBUTING.md); [Code of Conduct](CODE_OF_CONDUCT.md); [SECURITY.md](SECURITY.md); чек-лист релиза — [PUBLISHING.md](PUBLISHING.md).
 - Разработка велась с помощью ИИ: **DeepSeek V4.1 Flash 1214 (Max)** (`deepseek-v4.1-flash`, reasoning effort `max`) — см. [CREDITS.md](CREDITS.md).
 - Лицензия: [MIT](LICENSE). Сопровождающий: [@sunpole](https://github.com/sunpole).
-- В npm опубликована версия 1.0.4 (`latest`); 1.1.1 готовится к публикации.
+- В npm опубликована версия 1.1.1 (`latest`, 24.12.2026).
 - Версии: единственный источник — `package.json`; `npm run version:sync` обновляет `gui/plugin.toml` и ссылки в README, `npm test` проверяет согласованность (подробнее — в [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ---
