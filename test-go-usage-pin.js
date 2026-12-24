@@ -1,6 +1,8 @@
 const assert = require("assert");
 const fs = require("fs");
 const Module = require("module");
+const { spawnSync } = require("child_process");
+const { pathToFileURL } = require("url");
 
 const path = require("path");
 const PLUGIN = path.join(__dirname, "gui", "init.js");
@@ -54,7 +56,7 @@ function createInstance(options = {}) {
   const stores = {};
   const sharedStores = options.sharedStores || {};
   const sharedStoreNames = new Set(options.sharedStoreNames || []);
-  const calls = { toast: [], notify: [], dialogs: [], external: [], commands: [], delayed: [], cancelled: [] };
+  const calls = { toast: [], notify: [], dialogs: [], external: [], commands: [], rpc: [], delayed: [], cancelled: [] };
   const signals = {};
   let changeCount = 0;
 
@@ -99,7 +101,7 @@ function createInstance(options = {}) {
         }
         case "Server": {
           const sig = makeSignal(); signals.serverConnected = sig;
-          return {
+          const service = {
             IsLive: () => true,
             RequestAsync: async () => {
               requestCount++;
@@ -113,6 +115,13 @@ function createInstance(options = {}) {
             EncodeUri: (s) => encodeURIComponent(s),
             Connected: sig,
           };
+          if (typeof options.rpc === "function") {
+            service.RpcAsync = async (rpcId, method, input, rpcOptions) => {
+              calls.rpc.push({ rpcId, method, input, options: rpcOptions });
+              return JSON.parse(JSON.stringify(await options.rpc(rpcId, method, input, rpcOptions)));
+            };
+          }
+          return service;
         }
         case "Composer": return { Directory: () => "C:\\work" };
         case "Store": return {
@@ -230,6 +239,7 @@ function makeResponse(overrides = {}) {
 }
 
 async function run() {
+  const providerLimits = await import(pathToFileURL(path.join(__dirname, "src", "provider-limits.mjs")).href);
   // 1. Basic baseline, no alerts on first run
   {
     const inst = createInstance();
@@ -780,6 +790,525 @@ async function run() {
     assert.equal(a.calls.notify.length + b.calls.notify.length, 1, "the same threshold must send one system notification");
     assert.ok(Object.keys(sharedStores.alertClaims || {}).some((id) => id.includes(":monthly:60:")), "shared claim id recorded");
     console.log("PASS 23 shared alert claims prevent cross-window duplicate alerts");
+  }
+
+  // 24. OpenAI ChatGPT payload parsing: duration-based windows, resets, validation
+  {
+    const NOW = Date.parse("2026-09-01T12:00:00.000Z");
+    const NOW_S = Math.floor(NOW / 1000);
+    const jwt = (payload) =>
+      `eyJhbGciOiJFZERTQSJ9.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.c2ln`;
+    const pro = {
+      plan_type: "pro",
+      rate_limit: {
+        allowed: true,
+        primary_window: { used_percent: 12, limit_window_seconds: 18000, reset_at: NOW_S + 7200 },
+        secondary_window: { used_percent: 38, limit_window_seconds: 604800, reset_at: NOW_S + 500000 },
+      },
+    };
+    const parsed = providerLimits.parseOpenAIUsage(pro, NOW);
+    assert.equal(parsed.rolling.percent, 12);
+    assert.equal(parsed.rolling.resetsAt, (NOW_S + 7200) * 1000);
+    assert.equal(parsed.rolling.limited, false);
+    assert.equal(parsed.weekly.percent, 38);
+    assert.equal(parsed.weekly.resetsAt, (NOW_S + 500000) * 1000);
+
+    const weeklyOnly = providerLimits.parseOpenAIUsage(
+      { rate_limit: { primary_window: { used_percent: 66, limit_window_seconds: 604800, reset_at: NOW_S + 100000 }, secondary_window: null } },
+      NOW,
+    );
+    assert.equal(weeklyOnly.rolling, undefined, "weekly-only plan must not mislabel weekly as rolling");
+    assert.equal(weeklyOnly.weekly.percent, 66);
+
+    const reordered = providerLimits.parseOpenAIUsage(
+      {
+        rate_limit: {
+          primary_window: { used_percent: 41, limit_window_seconds: 604800 },
+          secondary_window: { used_percent: 7, limit_window_seconds: 18000 },
+        },
+      },
+      NOW,
+    );
+    assert.equal(reordered.rolling.percent, 7);
+    assert.equal(reordered.weekly.percent, 41);
+
+    const numeric = providerLimits.parseOpenAIUsage(
+      {
+        rate_limit: {
+          allowed: false,
+          primary_window: { used_percent: "27.5", limit_window_seconds: "18000", reset_after_seconds: 100 },
+        },
+      },
+      NOW,
+    );
+    assert.equal(numeric.rolling.percent, 27.5);
+    assert.equal(numeric.rolling.resetsAt, NOW + 100000);
+    assert.equal(numeric.rolling.limited, true, "allowed:false marks the window limited");
+    assert.equal(providerLimits.parseOpenAIUsage({}, NOW), null);
+    assert.equal(
+      providerLimits.parseOpenAIUsage({ rate_limit: { primary_window: { used_percent: 150, limit_window_seconds: 18000 } } }, NOW).rolling.limited,
+      true,
+    );
+
+    const credWithMetadata = { type: "oauth", access: "opaque-token", metadata: { accountID: "acct_meta" } };
+    assert.equal(providerLimits.accountIdFromCredential(credWithMetadata), "acct_meta");
+    const credWithJwt = {
+      type: "oauth",
+      access: jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct_jwt" } }),
+    };
+    assert.equal(providerLimits.accountIdFromCredential(credWithJwt), "acct_jwt");
+    assert.equal(providerLimits.accountIdFromCredential({ type: "key", key: "sk-test" }), undefined);
+    console.log("PASS 24 OpenAI ChatGPT payload parsing and credential helpers");
+  }
+
+  // 25. CommandCode payload parsing: org scope, 5h/weekly windows and derived monthly
+  {
+    const T1 = BASE_NOW + 5 * 3600 * 1000;
+    const T2 = BASE_NOW + 6 * 86400 * 1000;
+    assert.deepEqual(providerLimits.parseCommandCodeWhoami({ success: true, data: { org: { id: "org_1" } } }), { orgId: "org_1" });
+    assert.deepEqual(providerLimits.parseCommandCodeWhoami({ data: { org: "org_2", success: true } }), { orgId: "org_2" });
+    assert.deepEqual(providerLimits.parseCommandCodeWhoami({ success: true, user: { id: "user_1" } }), {});
+    assert.equal(providerLimits.parseCommandCodeWhoami({ success: false, user: { id: "user_1" } }), null);
+    assert.equal(providerLimits.parseCommandCodeWhoami({ success: true, org: {} }), null);
+
+    const credits = {
+      windowLimits: {
+        fiveHour: { used: 50, cap: 200, resetAt: T1 },
+        weekly: { used: "100", cap: "1000", resetAt: String(T2) },
+      },
+      credits: { monthlyCredits: 10, purchasedCredits: 5, freeCredits: 0 },
+    };
+    const meters = providerLimits.parseCommandCodeLimits(credits, { totalCost: 5 });
+    assert.equal(meters.rolling.percent, 25);
+    assert.equal(meters.rolling.limited, false);
+    assert.equal(meters.rolling.resetsAt, T1);
+    assert.equal(meters.weekly.percent, 10);
+    assert.equal(meters.weekly.resetsAt, T2);
+    assert.equal(meters.monthly.percent, 25);
+    assert.equal(meters.monthly.limited, false);
+    assert.equal("resetsAt" in meters.monthly, false, "CommandCode monthly reset time is unknown and must be omitted");
+
+    const noSummary = providerLimits.parseCommandCodeLimits(credits, null);
+    assert.equal(noSummary.monthly, undefined, "monthly is omitted when the summary cannot be read");
+    assert.ok(noSummary.rolling && noSummary.weekly);
+
+    const exhausted = providerLimits.parseCommandCodeLimits(
+      { windowLimits: { fiveHour: { used: 250, cap: 200, resetAt: T1 }, weekly: { used: 0, cap: 0 } } },
+      null,
+    );
+    assert.equal(exhausted.rolling.percent, 100, "used above cap clamps to 100%");
+    assert.equal(exhausted.rolling.limited, true);
+    assert.equal(exhausted.weekly, undefined, "zero cap window is skipped");
+    assert.equal(providerLimits.parseCommandCodeLimits({ windowLimits: {} }, null), null);
+    console.log("PASS 25 CommandCode payload parsing and derived monthly window");
+  }
+
+  // 26. Server limits service: active connections, official hosts, org scope, cache, no secret leaks
+  {
+    const T1 = BASE_NOW + 5 * 3600 * 1000;
+    const T2 = BASE_NOW + 6 * 86400 * 1000;
+    const NOW = Date.parse("2026-09-01T12:00:00.000Z");
+    const NOW_S = Math.floor(NOW / 1000);
+    const fetchCalls = [];
+    const response = (status, body) => ({ status, json: async () => body });
+    const ctx = {
+      integration: {
+        connection: {
+          active: async (id) => {
+            if (id === "commandcode") return { type: "credential", id: "c1", method: "key" };
+            if (id === "openai") return { type: "credential", id: "o1", method: "oauth" };
+            return undefined;
+          },
+          resolve: async (conn) => {
+            if (conn.id === "c1") return { type: "key", key: "cc-secret-token" };
+            return { type: "oauth", access: "oa-secret-access", metadata: { accountID: "acct_live" } };
+          },
+        },
+      },
+    };
+    const fetchImpl = async (url, opts) => {
+      fetchCalls.push({ url, method: opts.method, headers: { ...opts.headers }, redirect: opts.redirect });
+      if (url === "https://api.commandcode.ai/alpha/whoami?limits=1") {
+        return response(200, { success: true, data: { org: { id: "org_abc" } } });
+      }
+      if (url === "https://api.commandcode.ai/alpha/billing/credits?orgId=org_abc") {
+        return response(200, {
+          windowLimits: { fiveHour: { used: 40, cap: 100, resetAt: T1 }, weekly: { used: 20, cap: 100, resetAt: T2 } },
+          credits: { monthlyCredits: 30, purchasedCredits: 0, freeCredits: 10 },
+        });
+      }
+      if (url === "https://api.commandcode.ai/alpha/usage/summary?orgId=org_abc") {
+        return response(200, { totalCredits: 10 });
+      }
+      if (url === "https://chatgpt.com/backend-api/wham/usage") {
+        return response(200, {
+          rate_limit: {
+            allowed: true,
+            primary_window: { used_percent: 12, limit_window_seconds: 18000, reset_at: NOW_S + 7200 },
+            secondary_window: { used_percent: 38, limit_window_seconds: 604800, reset_at: NOW_S + 500000 },
+          },
+        });
+      }
+      throw new Error("unexpected url " + url);
+    };
+    let fakeNow = 1000000;
+    const service = providerLimits.createLimitsService(ctx, {
+      fetchImpl,
+      now: () => fakeNow,
+      timeoutMs: 1000,
+    });
+    const snap = await service.getLimits({ refresh: false });
+    assert.equal(typeof snap.fetchedAt, "number");
+    const cc = snap.providers.find((p) => p.id === "commandcode");
+    const oa = snap.providers.find((p) => p.id === "openai");
+    assert.equal(cc.status, "ok");
+    assert.equal(cc.meters.rolling.percent, 40);
+    assert.equal(cc.meters.weekly.percent, 20);
+    assert.equal(cc.meters.monthly.percent, 20); // 10 / (30 + 0 + 10 + 10)
+    assert.equal(oa.status, "ok");
+    assert.equal(oa.meters.rolling.percent, 12);
+    assert.equal(oa.meters.weekly.percent, 38);
+    assert.equal(fetchCalls.length, 4, "whoami + credits + summary + chatgpt usage");
+    const ccCalls = fetchCalls.filter((c) => c.url.includes("commandcode"));
+    assert.ok(ccCalls.every((c) => c.url.includes("orgId=org_abc") || c.url.endsWith("/alpha/whoami?limits=1")));
+    assert.ok(ccCalls.every((c) => c.headers.Authorization === "Bearer cc-secret-token"));
+    const oaCall = fetchCalls.find((c) => c.url.includes("chatgpt.com"));
+    assert.equal(oaCall.headers.Authorization, "Bearer oa-secret-access");
+    assert.equal(oaCall.headers["ChatGPT-Account-Id"], "acct_live");
+    assert.equal(oaCall.method, "GET");
+    assert.equal(oaCall.redirect, "error");
+    assert.equal(ccCalls[0].redirect, "error");
+    assert.ok(!JSON.stringify(snap).includes("cc-secret-token"));
+    assert.ok(!JSON.stringify(snap).includes("oa-secret-access"));
+
+    await service.getLimits({ refresh: false });
+    assert.equal(fetchCalls.length, 4, "second non-refresh call uses the cache");
+    fakeNow += 30000;
+    await service.getLimits({ refresh: false });
+    assert.equal(fetchCalls.length, 8, "cache expires after 30 seconds");
+    await service.getLimits({ refresh: true });
+    assert.equal(fetchCalls.length, 12, "refresh bypasses the cache");
+    console.log("PASS 26 server service connections, official hosts, org scope, cache and secret safety");
+  }
+
+  // 27. Server limits service: missing providers, OpenAI API key, errors and sanitized exceptions
+  {
+    let fetchCalls = 0;
+    const response = (status, body) => ({ status, json: async () => body });
+    const baseCtx = (connections, credentials) => ({
+      integration: {
+        connection: {
+          active: async (id) => connections[id],
+          resolve: async (conn) => credentials[conn.id],
+        },
+      },
+    });
+
+    const noConn = providerLimits.createLimitsService(baseCtx({}, {}), {
+      fetchImpl: async () => {
+        fetchCalls++;
+        return response(200, {});
+      },
+      now: () => 1000,
+    });
+    const missing = await noConn.getLimits({ refresh: true });
+    assert.equal(missing.providers.every((p) => p.status === "missing"), true);
+    assert.equal(fetchCalls, 0, "unconnected providers must not trigger requests");
+
+    const keyCtx = baseCtx(
+      { commandcode: { type: "credential", id: "c", method: "key" }, openai: { type: "credential", id: "o", method: "key" } },
+      {
+        c: { type: "key", key: "cc-secret" },
+        o: { type: "key", key: "sk-openai-secret" },
+      },
+    );
+    const requested = [];
+    const keyService = providerLimits.createLimitsService(keyCtx, {
+      fetchImpl: async (url) => {
+        requested.push(url);
+        if (url.includes("whoami")) return response(200, { success: true, user: { id: "u1" } });
+        if (url.includes("billing/credits")) return response(200, { windowLimits: { fiveHour: { used: 1, cap: 10, resetAt: 1234567890123 } } });
+        if (url.includes("usage/summary")) return response(200, { totalCredits: 1 });
+        throw new Error("unexpected url " + url);
+      },
+      now: () => 1000,
+    });
+    const keySnap = await keyService.getLimits({ refresh: true });
+    const keyOa = keySnap.providers.find((p) => p.id === "openai");
+    assert.equal(keyOa.status, "unavailable", "OpenAI API key has no ChatGPT subscription quota");
+    assert.ok(!requested.some((u) => u.includes("chatgpt.com")), "API key must never reach the ChatGPT usage endpoint");
+    const keyCc = keySnap.providers.find((p) => p.id === "commandcode");
+    assert.equal(keyCc.status, "ok");
+    assert.ok(requested.some((u) => u === "https://api.commandcode.ai/alpha/billing/credits"), "personal accounts omit orgId");
+
+    const tsCtx = baseCtx(
+      { openai: { type: "credential", id: "ts", method: "oauth" } },
+      { ts: { type: "oauth", methodID: "chatgpt-token-sharing", access: "ts-secret", metadata: { clientID: "x" } } },
+    );
+    let tsFetches = 0;
+    const tsService = providerLimits.createLimitsService(tsCtx, {
+      fetchImpl: async () => {
+        tsFetches++;
+        return response(200, {});
+      },
+      now: () => 1000,
+    });
+    const tsSnap = await tsService.getLimits({ refresh: true });
+    const tsOa = tsSnap.providers.find((p) => p.id === "openai");
+    assert.equal(tsOa.status, "unavailable", "Sign in with ChatGPT does not expose usage limits");
+    assert.equal(tsFetches, 0, "token-sharing credential must not call the wham/usage endpoint");
+    assert.ok(!JSON.stringify(tsSnap).includes("ts-secret"));
+
+    const legacyCtx = baseCtx(
+      { openai: { type: "credential", id: "lo", method: "oauth" } },
+      { lo: { type: "oauth", methodID: "chatgpt-browser", access: "legacy-secret", metadata: { accountID: "acct_legacy" } } },
+    );
+    let legacyFetches = 0;
+    const legacyService = providerLimits.createLimitsService(legacyCtx, {
+      fetchImpl: async () => {
+        legacyFetches++;
+        return response(401, { error: { type: "rejected_by_access_enforcement", code: "no_matching_rule" } });
+      },
+      now: () => 1000,
+    });
+    const legacySnap = await legacyService.getLimits({ refresh: true });
+    const legacyOa = legacySnap.providers.find((p) => p.id === "openai");
+    assert.equal(legacyFetches, 1, "legacy OAuth calls wham/usage with the account id");
+    assert.equal(legacyOa.status, "unavailable", "access-enforcement 401 means the sign-in method has no usage access");
+    assert.ok(!JSON.stringify(legacySnap).includes("legacy-secret"));
+
+    const failureCtx = baseCtx(
+      { commandcode: { type: "credential", id: "c", method: "key" }, openai: { type: "credential", id: "o", method: "oauth" } },
+      {
+        c: { type: "key", key: "cc-secret-2" },
+        o: { type: "oauth", access: "oa-secret-2", metadata: { accountID: "acct_err" } },
+      },
+    );
+    let mode = "whoami-false";
+    const requested2 = [];
+    const failureService = providerLimits.createLimitsService(failureCtx, {
+      fetchImpl: async (url) => {
+        requested2.push(url);
+        if (mode === "whoami-false") {
+          if (url.includes("whoami")) return response(200, { success: false, error: "not allowed" });
+          return response(401, {});
+        }
+        if (mode === "credits-500") {
+          if (url.includes("whoami")) return response(200, { success: true, user: { id: "u" } });
+          if (url.includes("billing/credits")) return response(500, {});
+          return response(500, {});
+        }
+        if (mode === "openai-401") {
+          if (url.includes("whoami")) return response(200, { success: true, user: { id: "u" } });
+          if (url.includes("billing/credits")) return response(200, { windowLimits: { fiveHour: { used: 1, cap: 10 } } });
+          if (url.includes("usage/summary")) return response(200, { totalCost: 1 });
+          return response(401, {});
+        }
+        throw Object.assign(new Error("network exploded with cc-secret-2"), { name: "TypeError" });
+      },
+      now: () => 1000,
+    });
+    const whoamiFail = await failureService.getLimits({ refresh: true });
+    assert.equal(whoamiFail.providers.find((p) => p.id === "commandcode").status, "error");
+    assert.equal(requested2.filter((u) => u.includes("billing/credits")).length, 0, "whoami failure must not query billing");
+    assert.equal(whoamiFail.providers.find((p) => p.id === "openai").status, "error");
+    assert.equal(whoamiFail.providers.find((p) => p.id === "openai").error, "unauthorized");
+
+    mode = "credits-500";
+    const creditsFail = await failureService.getLimits({ refresh: true });
+    assert.equal(creditsFail.providers.find((p) => p.id === "commandcode").error, "HTTP 500");
+    assert.equal(creditsFail.providers.find((p) => p.id === "openai").error, "HTTP 500");
+
+    mode = "openai-401";
+    const openaiFail = await failureService.getLimits({ refresh: true });
+    assert.equal(openaiFail.providers.find((p) => p.id === "commandcode").status, "ok");
+    assert.equal(openaiFail.providers.find((p) => p.id === "openai").error, "unauthorized");
+
+    mode = "throw";
+    const thrown = await failureService.getLimits({ refresh: true });
+    assert.equal(thrown.providers.find((p) => p.id === "commandcode").error, "network error");
+    assert.equal(thrown.providers.find((p) => p.id === "openai").error, "network error");
+    assert.ok(!JSON.stringify(thrown).includes("cc-secret-2"));
+    console.log("PASS 27 missing providers, API-key OpenAI, error mapping and sanitized exceptions");
+  }
+
+  // 28. GUI provider switcher: tabs, selection persistence, RPC refresh and provider-specific details
+  {
+    const rpcPayload = {
+      fetchedAt: BASE_NOW,
+      providers: [
+        {
+          id: "commandcode",
+          label: "CommandCode",
+          status: "ok",
+          meters: {
+            rolling: { percent: 63, limited: false, resetsAt: BASE_NOW + 2 * 3600 * 1000 },
+            weekly: { percent: 41, limited: false, resetsAt: BASE_NOW + 5 * 86400 * 1000 },
+            monthly: { percent: 27, limited: false },
+          },
+        },
+        {
+          id: "openai",
+          label: "ChatGPT",
+          status: "ok",
+          meters: {
+            rolling: { percent: 12, limited: false, resetsAt: BASE_NOW + 3 * 3600 * 1000 },
+            weekly: { percent: 38, limited: false, resetsAt: BASE_NOW + 6 * 86400 * 1000 },
+          },
+        },
+        { id: "ignored", label: "Ignored", status: "missing" },
+      ],
+    };
+    let rpcResponse = rpcPayload;
+    const inst = createInstance({ rpc: async () => ({ ok: true, json: { output: rpcResponse } }) });
+    await tick();
+    assert.equal(inst.calls.rpc.length, 1);
+    assert.equal(inst.calls.rpc[0].rpcId, "goUsagePin");
+    assert.equal(inst.calls.rpc[0].method, "getLimits");
+    assert.equal(inst.calls.rpc[0].input.refresh, false);
+    assert.equal(inst.stores.selectedProvider, "opencode-go", "OpenCode Go stays the default provider");
+
+    let tree = inst.slot.render(inst.view, {});
+    let tabs = inst.collect(tree).filter((n) => n.__ui === "tabs");
+    assert.equal(tabs.length, 1, "multiple providers render one switcher");
+    assert.deepEqual(tabs[0].args[0].items.map((i) => i.id), ["opencode-go", "commandcode", "openai"]);
+    assert.deepEqual(tabs[0].args[0].items.map((i) => i.label), ["OpenCode Go", "CommandCode", "ChatGPT"]);
+    assert.equal(tabs[0].args[0].value, "opencode-go");
+    let texts = inst.allTexts(tree);
+    for (const t of ["15%", "8%", "40%", "$0 / $10"]) {
+      assert(texts.includes(t), "Go bar with switcher should include " + t + ": " + JSON.stringify(texts));
+    }
+
+    tabs[0].args[0].onChange({ value: "commandcode" });
+    assert.equal(inst.stores.selectedProvider, "commandcode");
+    tree = inst.slot.render(inst.view, {});
+    tabs = inst.collect(tree).filter((n) => n.__ui === "tabs");
+    assert.equal(tabs[0].args[0].value, "commandcode");
+    texts = inst.allTexts(tree);
+    for (const t of ["63%", "41%", "27%"]) {
+      assert(texts.includes(t), "CommandCode bar should include " + t + ": " + JSON.stringify(texts));
+    }
+    assert(!texts.includes("$0 / $10"), "Go Console budget is not shown for CommandCode");
+    const details = inst.dialog.render(inst.view, {});
+    const detailTexts = inst.allTexts(details);
+    assert.ok(detailTexts.includes("Время сброса не сообщается"), "monthly without reset time shows honest note");
+    assert.ok(detailTexts.some((t) => t.includes("пока поддерживаются только для OpenCode Go")));
+    const actions = inst.collect(details).filter((n) => n.__ui === "button").map((n) => n.args[0].text);
+    assert(!actions.includes("Открыть Console"), "Console button belongs to OpenCode Go only");
+
+    const detailTabs = inst.collect(details).filter((n) => n.__ui === "tabs")[0];
+    detailTabs.args[0].onChange({ value: "openai" });
+    assert.equal(inst.stores.selectedProvider, "openai");
+    tree = inst.slot.render(inst.view, {});
+    texts = inst.allTexts(tree);
+    for (const t of ["12%", "38%"]) assert(texts.includes(t), "ChatGPT bar should include " + t + ": " + JSON.stringify(texts));
+    const openaiTab = inst.collect(tree).filter((n) => n.__ui === "tabs")[0].args[0];
+    assert.equal(openaiTab.items.find((i) => i.id === "openai").label, "ChatGPT");
+
+    await inst.command("refresh").run();
+    await tick();
+    assert.equal(inst.calls.rpc[inst.calls.rpc.length - 1].input.refresh, true, "manual refresh asks RPC for fresh limits");
+
+    const persisted = createInstance({
+      rpc: async () => ({ ok: true, json: { output: rpcPayload } }),
+      initialStores: { visible: true, alertsEnabled: true, alerts: {}, selectedProvider: "commandcode" },
+    });
+    await tick();
+    tree = persisted.slot.render(persisted.view, {});
+    tabs = persisted.collect(tree).filter((n) => n.__ui === "tabs");
+    assert.equal(tabs[0].args[0].value, "commandcode", "selected provider persists in Store");
+    const fallback = createInstance({
+      rpc: async () => ({ ok: true, json: { output: rpcPayload } }),
+      initialStores: { visible: true, alertsEnabled: true, alerts: {}, selectedProvider: "gone-provider" },
+    });
+    await tick();
+    tree = fallback.slot.render(fallback.view, {});
+    tabs = fallback.collect(tree).filter((n) => n.__ui === "tabs");
+    assert.equal(tabs[0].args[0].value, "opencode-go", "missing saved provider falls back to the first available");
+    console.log("PASS 28 GUI provider tabs, selection, persistence, RPC refresh and details");
+  }
+
+  // 29. GUI stale provider data, removed connection fallback and RPC failure isolation
+  {
+    let rpcPayload = {
+      fetchedAt: BASE_NOW,
+      providers: [
+        {
+          id: "commandcode",
+          label: "CommandCode",
+          status: "ok",
+          meters: { rolling: { percent: 55, limited: false, resetsAt: BASE_NOW + 3600000 } },
+        },
+      ],
+    };
+    const inst = createInstance({
+      rpc: async () => ({ ok: true, json: { output: rpcPayload } }),
+      initialStores: { visible: true, alertsEnabled: true, alerts: {}, selectedProvider: "commandcode" },
+    });
+    await tick();
+    let texts = inst.allTexts(inst.slot.render(inst.view, {}));
+    assert(texts.includes("55%"));
+    rpcPayload = {
+      fetchedAt: BASE_NOW + 1000,
+      providers: [{ id: "commandcode", label: "CommandCode", status: "error", error: "HTTP 500" }],
+    };
+    await inst.command("refresh").run();
+    await tick();
+    texts = inst.allTexts(inst.slot.render(inst.view, {}));
+    assert.ok(texts.includes("55%"), "last good provider data stays visible on refresh error");
+    assert.ok(texts.some((t) => t.includes("ошибка обновления")), "stale indicator expected: " + JSON.stringify(texts));
+    let detailTexts = inst.allTexts(inst.dialog.render(inst.view, {}));
+    assert.ok(detailTexts.some((t) => t.includes("показаны последние полученные данные")));
+
+    rpcPayload = {
+      fetchedAt: BASE_NOW + 2000,
+      providers: [{ id: "commandcode", label: "CommandCode", status: "missing" }],
+    };
+    await inst.command("refresh").run();
+    await tick();
+    texts = inst.allTexts(inst.slot.render(inst.view, {}));
+    assert.ok(texts.includes("15%"), "removed connection falls back to Go: " + JSON.stringify(texts));
+    assert.ok(!inst.collect(inst.slot.render(inst.view, {})).some((n) => n.__ui === "tabs"), "single available provider hides tabs");
+
+    const isolated = createInstance({
+      rpc: async () => ({ ok: false, error: "rpc unavailable" }),
+      initialStores: { visible: true, alertsEnabled: true, alerts: {}, selectedProvider: "opencode-go" },
+    });
+    await tick();
+    isolated.setResponse(makeResponse({ go: {
+      rolling: { percent: 21, limited: false, resetsAt: BASE_NOW + 2 * 3600 * 1000 },
+      weekly: { percent: 8, limited: false, resetsAt: BASE_NOW + 6 * 86400 * 1000 },
+      monthly: { percent: 40, limited: false, resetsAt: BASE_NOW + 26 * 86400 * 1000 },
+    } }));
+    await isolated.command("refresh").run();
+    await tick();
+    texts = isolated.allTexts(isolated.slot.render(isolated.view, {}));
+    assert(texts.includes("21%"), "Go limits still refresh when the provider RPC fails");
+    assert.equal(isolated.calls.toast.length, 1, "Go threshold alerts are unaffected by a failing provider RPC");
+    console.log("PASS 29 stale provider data, removed connection fallback and RPC failure isolation");
+  }
+
+  // 30. Package server/RPC/GUI wiring, capabilities and module syntax
+  {
+    const pkg = require("./package.json");
+    assert.equal(pkg.exports["."], "./src/server.mjs");
+    assert.equal(pkg.exports["./rpc"], "./src/rpc.mjs");
+    assert.equal(pkg.exports["./gui-experimental"], "./gui/plugin.toml");
+    assert.ok(pkg.files.includes("src"), "server sources must be packed");
+    const toml = fs.readFileSync(path.join(__dirname, "gui", "plugin.toml"), "utf8");
+    assert.ok(/capabilities\s*=\s*\[[^\]]*"server-rpc"/.test(toml), "GUI must declare server-rpc capability");
+    assert.ok(/name\s*=\s*"selectedProvider"/.test(toml), "selectedProvider store must be declared");
+    const serverText = fs.readFileSync(path.join(__dirname, "src", "server.mjs"), "utf8");
+    assert.ok(serverText.includes("Plugin.define") && serverText.includes("ctx.rpc.register"));
+    assert.ok(serverText.includes('id: "go-usage-pin"'));
+    const rpcText = fs.readFileSync(path.join(__dirname, "src", "rpc.mjs"), "utf8");
+    assert.ok(rpcText.includes('id: "goUsagePin"') && rpcText.includes("getLimits"));
+    assert.ok(rpcText.includes('"ok"') && rpcText.includes('"unavailable"'));
+    for (const file of ["src/provider-limits.mjs", "src/rpc.mjs", "src/server.mjs"]) {
+      const checked = spawnSync(process.execPath, ["--check", path.join(__dirname, file)], { encoding: "utf8" });
+      assert.equal(checked.status, 0, file + " syntax error: " + checked.stderr);
+    }
+    console.log("PASS 30 package exports, server-rpc capability, store declaration and module syntax");
   }
 
   if (failures.length) throw failures[0];

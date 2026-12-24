@@ -16,6 +16,8 @@ const HIDDEN_REFRESH_SECONDS = 300;
 const REQUEST_TIMEOUT_S = 15;
 const ALERT_CLAIM_TTL_MS = 7 * 86400 * 1000;
 const MAX_ALERT_CLAIMS = 128;
+const PROVIDER_RPC_ID = "goUsagePin";
+const PROVIDER_RPC_METHOD = "getLimits";
 
 module.exports = plugin.defineWindow((ctx) => {
   const I18n = ctx.GetService("I18n");
@@ -33,6 +35,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const visible = Store.Value("visible", true);
   const alertsEnabled = Store.Value("alertsEnabled", true);
   const alerts = Store.Value("alerts", {});
+  const selectedProvider = Store.Value("selectedProvider", "opencode-go");
   // Shared across windows: an event id is claimed once, so only one window fires
   // its Toast and system notification (the system id also deduplicates itself).
   const alertClaims = Store.Value("alertClaims", {});
@@ -44,6 +47,9 @@ module.exports = plugin.defineWindow((ctx) => {
     error: "",
     loading: false,
     updatedAt: 0,
+    providers: [],
+    providersUpdatedAt: 0,
+    providersError: "",
   };
 
   let inFlight = false;
@@ -164,6 +170,100 @@ module.exports = plugin.defineWindow((ctx) => {
     };
   }
 
+  // RPC meters may omit resetsAt (for example CommandCode's derived monthly window).
+  function parseRpcMeter(m) {
+    if (!m || typeof m !== "object") return null;
+    if (typeof m.percent !== "number" || !Number.isFinite(m.percent)) return null;
+    if (m.percent < 0 || m.percent > 100) return null;
+    const resetsAt =
+      typeof m.resetsAt === "number" && Number.isFinite(m.resetsAt) && m.resetsAt > 0
+        ? Math.floor(m.resetsAt)
+        : null;
+    return {
+      percent: m.percent,
+      limited: m.limited === true,
+      resetsAt,
+    };
+  }
+
+  function parseRpcMeters(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const meters = {};
+    for (const w of WINDOWS) {
+      if (raw[w.key] == null) continue;
+      const m = parseRpcMeter(raw[w.key]);
+      if (!m) return null;
+      meters[w.key] = m;
+    }
+    return Object.keys(meters).length > 0 ? meters : null;
+  }
+
+  function unwrapRpc(json) {
+    if (!json || typeof json !== "object") return undefined;
+    if (Object.prototype.hasOwnProperty.call(json, "output")) return json.output;
+    if (json.data && typeof json.data === "object" && Object.prototype.hasOwnProperty.call(json.data, "output")) {
+      return json.data.output;
+    }
+    return json;
+  }
+
+  function parseServerLimits(raw) {
+    if (!raw || typeof raw !== "object" || !Array.isArray(raw.providers)) return null;
+    const providers = [];
+    for (const item of raw.providers) {
+      if (!item || typeof item !== "object") continue;
+      if (typeof item.id !== "string" || !/^[a-z0-9_-]{1,64}$/i.test(item.id)) continue;
+      if (typeof item.status !== "string") continue;
+      if (!["ok", "error", "unavailable", "missing"].includes(item.status)) continue;
+      const id = item.id;
+      const label =
+        typeof item.label === "string" && item.label.trim() ? item.label.trim().slice(0, 64) : id;
+      if (item.status === "ok") {
+        const meters = parseRpcMeters(item.meters);
+        if (!meters) continue;
+        providers.push({ id, label, status: "ok", meters, stale: false, error: "" });
+      } else if (item.status === "error") {
+        const error =
+          typeof item.error === "string" && item.error ? item.error.slice(0, 160) : I18n.T("status.error");
+        providers.push({ id, label, status: "error", meters: null, stale: false, error });
+      } else {
+        providers.push({ id, label, status: item.status, meters: null, stale: false, error: "" });
+      }
+    }
+    return { providers };
+  }
+
+  // Keep the last good data of a provider if a later refresh fails, but drop it
+  // when the connection is gone or does not report subscription limits.
+  function mergeServerProviders(prev, next) {
+    const prevById = new Map();
+    for (const p of prev || []) {
+      if (p && p.id && p.meters) prevById.set(p.id, p);
+    }
+    const out = [];
+    const seen = new Set();
+    for (const p of next || []) {
+      if (!p || seen.has(p.id)) continue;
+      seen.add(p.id);
+      if (p.status === "ok" && p.meters) {
+        out.push({ id: p.id, label: p.label, status: "ok", meters: p.meters, stale: false, error: "" });
+      } else if (p.status === "error") {
+        const old = prevById.get(p.id);
+        if (old) {
+          out.push({
+            id: p.id,
+            label: p.label || old.label,
+            status: "error",
+            meters: old.meters,
+            stale: true,
+            error: p.error || I18n.T("status.error"),
+          });
+        }
+      }
+    }
+    return out;
+  }
+
   function parseInfo(raw) {
     if (!raw || typeof raw !== "object") return null;
     const v = raw.workspace == null && raw.data && typeof raw.data === "object" ? raw.data : raw;
@@ -228,6 +328,41 @@ module.exports = plugin.defineWindow((ctx) => {
     return false;
   }
 
+  function fetchServerProviders(manual) {
+    if (typeof Server.RpcAsync !== "function") return Promise.resolve();
+    return (async () => {
+      try {
+        if (typeof Server.IsLive === "function" && !Server.IsLive()) {
+          state.providersError = I18n.T("error.offline");
+          return;
+        }
+        const res = await Server.RpcAsync(
+          PROVIDER_RPC_ID,
+          PROVIDER_RPC_METHOD,
+          { refresh: manual === true },
+          { timeout: REQUEST_TIMEOUT_S },
+        );
+        if (disposed) return;
+        if (!res || !res.ok) {
+          state.providersError =
+            res && typeof res.error === "string" && res.error ? res.error : I18n.T("error.request");
+          return;
+        }
+        const parsed = parseServerLimits(unwrapRpc(res.json));
+        if (!parsed) {
+          state.providersError = I18n.T("error.parse");
+          return;
+        }
+        state.providers = mergeServerProviders(state.providers, parsed.providers);
+        state.providersUpdatedAt = now();
+        state.providersError = "";
+      } catch (e) {
+        if (disposed) return;
+        state.providersError = e && e.message ? String(e.message) : I18n.T("error.request");
+      }
+    })();
+  }
+
   function fetchUsage(manual) {
     if (disposed) return;
     if (manual) {
@@ -245,6 +380,7 @@ module.exports = plugin.defineWindow((ctx) => {
       let nextError = "";
       let ok = false;
       let stamp = 0;
+      const providersPromise = fetchServerProviders(manual);
 
       try {
         if (!Server.IsLive()) {
@@ -272,6 +408,7 @@ module.exports = plugin.defineWindow((ctx) => {
         nextError = e && e.message ? String(e.message) : I18n.T("error.request");
       }
 
+      await providersPromise;
       inFlight = false;
       if (disposed) return;
 
@@ -311,12 +448,17 @@ module.exports = plugin.defineWindow((ctx) => {
       const backoff = REFRESH_SECONDS * Math.pow(2, Math.min(consecutiveErrors, 3));
       return Math.min(HIDDEN_REFRESH_SECONDS, backoff);
     }
-    const info = state.info;
-    if (info && info.go) {
-      const top = Math.max(info.go.rolling.percent, info.go.weekly.percent, info.go.monthly.percent);
-      if (top >= 90 || info.go.rolling.limited || info.go.weekly.limited || info.go.monthly.limited) {
-        return FAST_REFRESH_SECONDS;
+    for (const provider of providerList()) {
+      if (!provider.meters) continue;
+      let top = 0;
+      let limited = false;
+      for (const w of WINDOWS) {
+        const m = provider.meters[w.key];
+        if (!m) continue;
+        top = Math.max(top, m.percent);
+        if (m.limited) limited = true;
       }
+      if (top >= 90 || limited) return FAST_REFRESH_SECONDS;
     }
     return REFRESH_SECONDS;
   }
@@ -548,15 +690,88 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
+  function resetLine(m) {
+    if (typeof m.resetsAt !== "number" || !Number.isFinite(m.resetsAt) || m.resetsAt <= 0) {
+      return I18n.T("tip.noReset");
+    }
+    return I18n.T("tip.reset", {
+      at: I18n.Date(m.resetsAt, "dateTime"),
+      when: untilText(m.resetsAt - now()),
+    });
+  }
+
+  // ---------- provider list and selection ----------
+
+  function goProvider() {
+    const info = state.info;
+    if (!info || !info.go) return null;
+    return {
+      id: "opencode-go",
+      kind: "go",
+      label: "OpenCode Go",
+      status: "ok",
+      stale: false,
+      error: "",
+      meters: info.go,
+      budgets: info.budgets,
+      workspace: info.workspace,
+    };
+  }
+
+  function goPlaceholder() {
+    return {
+      id: "opencode-go",
+      kind: "go",
+      label: "OpenCode Go",
+      status: state.signedOut ? "signed-out" : state.error ? "error" : "loading",
+      stale: false,
+      error: state.error || "",
+      meters: null,
+      budgets: [],
+      workspace: null,
+    };
+  }
+
+  function providerList() {
+    const list = [];
+    const go = goProvider();
+    if (go) list.push(go);
+    for (const p of state.providers) {
+      if (!p || !p.meters) continue;
+      list.push({
+        id: p.id,
+        kind: "server",
+        label: p.label || p.id,
+        status: "ok",
+        stale: p.stale === true,
+        error: p.error || "",
+        meters: p.meters,
+        budgets: [],
+        workspace: null,
+      });
+    }
+    if (list.length === 0) list.push(goPlaceholder());
+    return list;
+  }
+
+  function activeProvider() {
+    const providers = providerList();
+    const wanted = selectedProvider.Get();
+    return providers.find((p) => p.id === wanted) || providers[0];
+  }
+
   // ---------- actions ----------
 
   function openUsage() {
     fetchUsage(true);
     let opened = false;
-    try {
-      opened = Commands.Run("usage.view") === true;
-    } catch {
-      opened = false;
+    const active = activeProvider();
+    if (active && active.kind === "go") {
+      try {
+        opened = Commands.Run("usage.view") === true;
+      } catch {
+        opened = false;
+      }
     }
     if (!opened) Dialog.Open("details");
   }
@@ -583,6 +798,8 @@ module.exports = plugin.defineWindow((ctx) => {
       ":" +
       alertsEnabled.Version() +
       ":" +
+      selectedProvider.Version() +
+      ":" +
       theme.id +
       ":" +
       theme.scheme +
@@ -598,13 +815,10 @@ module.exports = plugin.defineWindow((ctx) => {
         size: 12,
         color: "text-base",
       }),
-      ui.text(
-        I18n.T("tip.reset", {
-          at: I18n.Date(m.resetsAt, "dateTime"),
-          when: untilText(m.resetsAt - now()),
-        }),
-        { size: 12, color: "text-weak" },
-      ),
+      ui.text(resetLine(m), {
+        size: 12,
+        color: "text-weak",
+      }),
       ui.text(m.limited ? I18n.T("tip.limited") : I18n.T("tip.click"), {
         size: 11,
         color: m.limited ? "status-danger" : "text-weaker",
@@ -717,42 +931,76 @@ module.exports = plugin.defineWindow((ctx) => {
     return ui.tooltip({ side: "bottom", align: "start", gap: 6 }, [trigger, tip]);
   }
 
+  function providerSwitcher(view, providers, active, key) {
+    return ui.tabs({
+      key,
+      items: providers.map((p) => ({ id: p.id, label: p.label })),
+      value: active ? active.id : "",
+      variant: "pill",
+      size: "small",
+      onChange: view.Handler((ev) => {
+        const id = ev && typeof ev.value === "string" ? ev.value : "";
+        if (!id) return;
+        selectedProvider.Set(id);
+        triggerChange();
+      }),
+    });
+  }
+
   function renderBar(view) {
     if (!visible.Get()) return null;
 
-    const info = state.info;
-    const version = uiVersion() + ":" + (state.loading ? "1" : "0");
+    const providers = providerList();
+    const active = activeProvider();
+    const multi = providers.length > 1;
+    const signature = providers
+      .map((p) => p.id + ":" + p.label + ":" + (p.stale ? "s" : "o"))
+      .concat([(active && active.id) || "", (active && active.error) || ""])
+      .join("|");
+    const version = uiVersion() + ":" + (state.loading ? "1" : "0") + ":" + signature;
 
     return view.Memo("go-usage-pin:bar", version, () => {
       const items = [];
 
-      const brand = ui.row(
-        {
-          key: "brand",
-          h: 24,
-          px: 4,
-          gap: 6,
-          align: "center",
-          radius: 4,
-          hover: "surface-hover",
-          hoverTransition: "instant",
-          cursor: "pointer",
-          onPress: view.Handler(() => openUsage()),
-        },
-        [
-          ui.icon("clock", { size: 14, color: "icon-weak" }),
-          ui.text("OpenCode Go", { size: 12, weight: "semibold", color: "text-chrome", noWrap: true }),
-        ],
-      );
-      items.push(brand);
+      if (multi) {
+        items.push(providerSwitcher(view, providers, active, "go-usage-pin:bar-providers"));
+      } else {
+        const brand = ui.row(
+          {
+            key: "brand",
+            h: 24,
+            px: 4,
+            gap: 6,
+            align: "center",
+            radius: 4,
+            hover: "surface-hover",
+            hoverTransition: "instant",
+            cursor: "pointer",
+            onPress: view.Handler(() => openUsage()),
+          },
+          [
+            ui.icon("clock", { size: 14, color: "icon-weak" }),
+            ui.text(active ? active.label : "OpenCode Go", {
+              size: 12,
+              weight: "semibold",
+              color: "text-chrome",
+              noWrap: true,
+            }),
+          ],
+        );
+        items.push(brand);
+      }
 
-      if (info && info.go) {
-        for (const w of WINDOWS) items.push(meterNode(view, w, info.go[w.key]));
-        const budget = primaryBudget(info);
+      if (active && active.meters) {
+        for (const w of WINDOWS) {
+          const m = active.meters[w.key];
+          if (m) items.push(meterNode(view, w, m));
+        }
+        const budget = active.kind === "go" ? primaryBudget(active) : null;
         if (budget) items.push(budgetNode(view, budget));
-      } else if (state.signedOut) {
+      } else if (active && active.kind === "go" && state.signedOut) {
         items.push(ui.text(I18n.T("status.signedOut"), { size: 12, color: "text-muted", noWrap: true, truncate: true, shrink: true, minW: 0 }));
-      } else if (state.error) {
+      } else if (active && active.kind === "go" && state.error) {
         items.push(ui.text(I18n.T("status.error"), { size: 12, color: "status-danger", noWrap: true, truncate: true, shrink: true, minW: 0 }));
       } else {
         items.push(ui.text(I18n.T("status.loading"), { size: 12, color: "text-muted", noWrap: true }));
@@ -760,18 +1008,28 @@ module.exports = plugin.defineWindow((ctx) => {
 
       items.push(ui.spacer({ grow: 1 }));
 
-      if (info && !info.go) {
+      if (active && active.kind === "go" && state.info && !state.info.go) {
         items.push(ui.text(I18n.T("status.partial"), { size: 12, color: "text-muted", noWrap: true }));
+      }
+
+      let updatedAt = 0;
+      let hasError = false;
+      if (active && active.kind === "go") {
+        updatedAt = state.updatedAt;
+        hasError = !!state.error;
+      } else if (active && active.meters) {
+        updatedAt = state.providersUpdatedAt;
+        hasError = active.stale === true || !!state.providersError;
       }
 
       if (state.loading) {
         items.push(ui.text(I18n.T("status.refreshing"), { size: 11, color: "text-faint", noWrap: true }));
-      } else if (state.updatedAt > 0) {
-        const key = state.error ? "status.stale" : "status.updated";
+      } else if (updatedAt > 0) {
+        const key = hasError ? "status.stale" : "status.updated";
         items.push(
-          ui.text(I18n.T(key, { time: I18n.Date(state.updatedAt, "time") }), {
+          ui.text(I18n.T(key, { time: I18n.Date(updatedAt, "time") }), {
             size: 11,
-            color: state.error ? "status-danger" : "text-faint",
+            color: hasError ? "status-danger" : "text-faint",
             noWrap: true,
           }),
         );
@@ -819,10 +1077,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function detailMeter(w, m) {
-    const resetLine = I18n.T("tip.reset", {
-      at: I18n.Date(m.resetsAt, "dateTime"),
-      when: untilText(m.resetsAt - now()),
-    });
+    const resetText = resetLine(m);
     return ui.col({ w: "full", gap: 8, px: 16, py: 12 }, [
       ui.row({ w: "full", gap: 12, align: "center", justify: "between" }, [
         ui.text(I18n.T(w.nameKey), { size: 13, weight: "medium", color: "text-chrome", noWrap: true }),
@@ -842,7 +1097,7 @@ module.exports = plugin.defineWindow((ctx) => {
         w: "full",
         label: I18n.T(w.nameKey),
       }),
-      ui.text(m.limited ? I18n.T("tip.limited") + " · " + resetLine : resetLine, {
+      ui.text(m.limited ? I18n.T("tip.limited") + " · " + resetText : resetText, {
         size: 12,
         color: m.limited ? "status-danger" : "text-weak",
       }),
@@ -892,84 +1147,138 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function renderDetails(view) {
-    const version = uiVersion() + ":" + (state.loading ? "1" : "0");
+    const providers = providerList();
+    const active = activeProvider();
+    const multi = providers.length > 1;
+    const signature = providers
+      .map((p) => p.id + ":" + p.label + ":" + (p.stale ? "s" : "o"))
+      .concat([(active && active.id) || "", (active && active.error) || ""])
+      .join("|");
+    const version = uiVersion() + ":" + (state.loading ? "1" : "0") + ":" + signature;
     return view.Memo("go-usage-pin:details", version, () => {
       const info = state.info;
       const content = [];
 
-      if (!info) {
-        if (state.signedOut) {
-          content.push(ui.text(I18n.T("status.signedOut"), { size: 13, color: "text-weak" }));
-        } else if (state.error) {
-          content.push(ui.text(state.error, { size: 13, color: "status-danger" }));
-        } else {
-          content.push(ui.text(I18n.T("status.loading"), { size: 13, color: "text-weak" }));
-        }
-      } else {
-        if (info.workspace.name) {
-          content.push(ui.text(I18n.T("details.workspace", { name: info.workspace.name }), { size: 12, color: "text-muted" }));
-        }
+      if (multi) {
+        content.push(providerSwitcher(view, providers, active, "go-usage-pin:details-providers"));
+      }
 
-        if (info.go) {
-          const meters = [];
-          for (let i = 0; i < WINDOWS.length; i++) {
-            const w = WINDOWS[i];
-            if (i > 0) meters.push(ui.divider({}));
-            meters.push(detailMeter(w, info.go[w.key]));
+      if (active && active.kind === "go") {
+        if (!info) {
+          if (state.signedOut) {
+            content.push(ui.text(I18n.T("status.signedOut"), { size: 13, color: "text-weak" }));
+          } else if (state.error) {
+            content.push(ui.text(state.error, { size: 13, color: "status-danger" }));
+          } else {
+            content.push(ui.text(I18n.T("status.loading"), { size: 13, color: "text-weak" }));
           }
-          content.push(
-            ui.col({ w: "full", gap: 8 }, [
-              ui.text(I18n.T("details.goTitle"), { size: 12, color: "text-muted" }),
-              ui.col(
-                {
-                  w: "full",
-                  gap: 0,
-                  fill: "bg-base",
-                  border: "border-weak",
-                  borderWidth: 1,
-                  radius: 8,
-                  clip: 8,
-                },
-                meters,
-              ),
-            ]),
-          );
         } else {
-          content.push(ui.text(I18n.T("details.noGo"), { size: 13, color: "text-weak" }));
-        }
-
-        if (info.budgets.length > 0) {
-          const blocks = [];
-          for (let i = 0; i < info.budgets.length; i++) {
-            if (i > 0) blocks.push(ui.divider({}));
-            blocks.push(detailBudget(i, info.budgets[i]));
+          if (info.workspace.name) {
+            content.push(ui.text(I18n.T("details.workspace", { name: info.workspace.name }), { size: 12, color: "text-muted" }));
           }
-          content.push(
-            ui.col({ w: "full", gap: 8 }, [
-              ui.text(I18n.T("details.budgetTitle") + (info.workspace.name ? " · " + info.workspace.name : ""), {
-                size: 12,
-                color: "text-muted",
+
+          if (info.go) {
+            const meters = [];
+            for (let i = 0; i < WINDOWS.length; i++) {
+              const w = WINDOWS[i];
+              if (i > 0) meters.push(ui.divider({}));
+              meters.push(detailMeter(w, info.go[w.key]));
+            }
+            content.push(
+              ui.col({ w: "full", gap: 8 }, [
+                ui.text(I18n.T("details.goTitle"), { size: 12, color: "text-muted" }),
+                ui.col(
+                  {
+                    w: "full",
+                    gap: 0,
+                    fill: "bg-base",
+                    border: "border-weak",
+                    borderWidth: 1,
+                    radius: 8,
+                    clip: 8,
+                  },
+                  meters,
+                ),
+              ]),
+            );
+          } else {
+            content.push(ui.text(I18n.T("details.noGo"), { size: 13, color: "text-weak" }));
+          }
+
+          if (info.budgets.length > 0) {
+            const blocks = [];
+            for (let i = 0; i < info.budgets.length; i++) {
+              if (i > 0) blocks.push(ui.divider({}));
+              blocks.push(detailBudget(i, info.budgets[i]));
+            }
+            content.push(
+              ui.col({ w: "full", gap: 8 }, [
+                ui.text(I18n.T("details.budgetTitle") + (info.workspace.name ? " · " + info.workspace.name : ""), {
+                  size: 12,
+                  color: "text-muted",
+                }),
+                ui.col(
+                  {
+                    w: "full",
+                    gap: 0,
+                    fill: "bg-base",
+                    border: "border-weak",
+                    borderWidth: 1,
+                    radius: 8,
+                    clip: 8,
+                  },
+                  blocks,
+                ),
+              ]),
+            );
+          }
+
+          content.push(ui.text(I18n.T("details.alertNote"), { size: 11, color: "text-faint" }));
+          if (state.updatedAt > 0) {
+            content.push(
+              ui.text(I18n.T("details.updated", { time: I18n.Date(state.updatedAt, "dateTime") }), {
+                size: 11,
+                color: "text-faint",
               }),
-              ui.col(
-                {
-                  w: "full",
-                  gap: 0,
-                  fill: "bg-base",
-                  border: "border-weak",
-                  borderWidth: 1,
-                  radius: 8,
-                  clip: 8,
-                },
-                blocks,
-              ),
-            ]),
+            );
+          }
+          if (!visible.Get()) {
+            content.push(ui.text(I18n.T("details.hiddenHint"), { size: 11, color: "text-faint" }));
+          }
+        }
+      } else if (active && active.meters) {
+        content.push(ui.text(active.label, { size: 12, color: "text-muted" }));
+        const meters = [];
+        for (let i = 0; i < WINDOWS.length; i++) {
+          const w = WINDOWS[i];
+          const m = active.meters[w.key];
+          if (!m) continue;
+          if (meters.length > 0) meters.push(ui.divider({}));
+          meters.push(detailMeter(w, m));
+        }
+        if (meters.length > 0) {
+          content.push(
+            ui.col(
+              {
+                w: "full",
+                gap: 0,
+                fill: "bg-base",
+                border: "border-weak",
+                borderWidth: 1,
+                radius: 8,
+                clip: 8,
+              },
+              meters,
+            ),
           );
         }
-
-        content.push(ui.text(I18n.T("details.alertNote"), { size: 11, color: "text-faint" }));
-        if (state.updatedAt > 0) {
+        if (active.stale) {
+          content.push(ui.text(I18n.T("details.providerStale"), { size: 11, color: "status-danger" }));
+        }
+        content.push(ui.text(I18n.T("details.goOnlyAlerts"), { size: 11, color: "text-faint" }));
+        if (state.providersUpdatedAt > 0) {
           content.push(
-            ui.text(I18n.T("details.updated", { time: I18n.Date(state.updatedAt, "dateTime") }), {
+            ui.text(I18n.T("details.updated", { time: I18n.Date(state.providersUpdatedAt, "dateTime") }), {
               size: 11,
               color: "text-faint",
             }),
@@ -990,7 +1299,7 @@ module.exports = plugin.defineWindow((ctx) => {
           onPress: view.Handler(() => fetchUsage(true)),
         }),
       ];
-      if (info && isAllowedConsoleUrl(info.workspace.usageUrl)) {
+      if (active && active.kind === "go" && info && isAllowedConsoleUrl(info.workspace.usageUrl)) {
         const usageUrl = info.workspace.usageUrl;
         actions.push(
           ui.button({
@@ -1043,9 +1352,14 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddSlot({ id: "bar", at: "window.top", order: 0, render: (view) => renderBar(view) });
 
   function summaryText() {
-    const info = state.info;
-    if (!info || !info.go) return "";
-    return WINDOWS.map((w) => percentText(info.go[w.key].percent)).join("·");
+    const active = activeProvider();
+    if (!active || !active.meters) return "";
+    const parts = [];
+    for (const w of WINDOWS) {
+      const m = active.meters[w.key];
+      if (m) parts.push(percentText(m.percent));
+    }
+    return parts.join("·");
   }
 
   ctx.AddTitlebarItem({
@@ -1123,6 +1437,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   visible.Changed.Connect(() => triggerChange());
   alertsEnabled.Changed.Connect(() => triggerChange());
+  selectedProvider.Changed.Connect(() => triggerChange());
   I18n.Changed.Connect(() => triggerChange());
   Theme.Changed.Connect(() => triggerChange());
   Server.Connected.Connect((up) => {

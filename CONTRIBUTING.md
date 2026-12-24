@@ -2,8 +2,8 @@
 
 Спасибо за интерес! / Thank you for your interest! Contributions, bug reports, and translations are welcome.
 
-This is an unofficial GUI plugin for the **OpenCode Desktop shell** (GUI plugin contract `1.22`,
-developed against OpenCode Desktop 2.6.6). It is developed with AI assistance — see [CREDITS.md](CREDITS.md).
+This is an unofficial GUI + server plugin for the **OpenCode Desktop shell** and OpenCode server
+(GUI plugin contract `1.22`, developed against OpenCode Desktop 2.6.6 and server 2.6.7). It is developed with AI assistance — see [CREDITS.md](CREDITS.md).
 
 ## Ways to help
 
@@ -27,7 +27,7 @@ cd opencode-go-usage-pin
 npm test
 ```
 
-There is no build step: `gui/init.js` is a plain CommonJS GUI entrypoint loaded directly by OpenCode Desktop.
+There is no build step: `gui/init.js` is a plain CommonJS GUI entrypoint loaded directly by OpenCode Desktop, and `src/server.mjs` / `src/rpc.mjs` / `src/provider-limits.mjs` are plain ESM modules loaded by the OpenCode server. For the extra provider limits the server part must be loaded (package install via npm/GitHub or a folder listed in `opencode.jsonc` `plugins`); `opencode-desktop --plugin-dir ./gui` runs the GUI alone and shows OpenCode Go only.
 
 ### Try your changes locally
 
@@ -56,22 +56,24 @@ Use **Settings → Extensions → Plugins → Reload** otherwise.
 
 | Path | Purpose |
 |---|---|
-| `gui/plugin.toml` | Manifest: id, version, contract `1.22`, stores `visible`, `alertsEnabled`, `alerts` |
-| `gui/init.js` | Window half: pinned limits bar, details popover/dialog, notifications, `/golimits` |
+| `gui/plugin.toml` | Manifest: id, version, contract `1.22`, capability `server-rpc`, stores `visible`, `alertsEnabled`, `alerts`, `selectedProvider` |
+| `gui/init.js` | Window half: pinned limits bar with provider switcher, details dialog, notifications, `/golimits` |
 | `gui/locales/*.json` | UI strings (English and Russian) |
-| `test-go-usage-pin.js` | Deterministic mock regression suite (14 scenarios, part of `npm test`) |
+| `src/server.mjs` | Server part: registers the `goUsagePin` RPC (`getLimits`) |
+| `src/rpc.mjs` | RPC contract and output schema |
+| `src/provider-limits.mjs` | Pure provider adapters/normalizers (OpenCode Go via GUI endpoint; CommandCode and ChatGPT over active OpenCode connections) |
+| `test-go-usage-pin.js` | Deterministic mock regression suite (30 scenarios, part of `npm test`) |
 | `scripts/sync-version.mjs` | Version sync/check; `package.json` is the single source of truth |
 | `scripts/install.ps1`, `scripts/install.sh` | Local install/uninstall helpers (not shipped in the npm tarball) |
 
 ## Guidelines
 
 - Never edit version numbers by hand in `gui/plugin.toml` or `README.md`; use the version workflow below.
-- Keep the plugin dependency-free at runtime (only the GUI API provided by OpenCode Desktop).
-- Do not request new capabilities unless the feature truly needs them; explain why in the PR.
-- The plugin reads `/api/experimental/usage/limits`; treat that endpoint as experimental and keep validation strict —
-  malformed or partial responses must not overwrite the last good data.
-- Preserve compatibility with existing stores (`visible`, `alertsEnabled`, `alerts`). Users must not need to reconfigure
-  after an update.
+- Keep the GUI part free of extra runtime dependencies (only the GUI API provided by OpenCode Desktop); the server part uses the pinned `@opencode/plugin` dependency.
+- Do not request new capabilities unless the feature truly needs them; explain why in the PR (`server-rpc` is needed to call the plugin's own server RPC).
+- The GUI reads `/api/experimental/usage/limits`; the server reads active OpenCode connections and calls only official provider hosts (`api.commandcode.ai`, `chatgpt.com`) with redirects refused. Never log, return or store tokens; keep validation strict — malformed or partial responses must not overwrite the last good data.
+- Providers that do not report limits (OpenAI API key, `chatgpt-token-sharing` sign-in) must be marked unavailable instead of estimating or inventing numbers; threshold alerts currently apply to OpenCode Go only.
+- Preserve compatibility with existing stores (`visible`, `alertsEnabled`, `alerts`); `selectedProvider` is additive. Users must not need to reconfigure after an update.
 - User-facing strings belong in both locale files; new keys must exist in both.
 - Add or update a regression test for every behavior change. `npm test` must pass.
 - Do not commit `node_modules/`, logs, or secrets.

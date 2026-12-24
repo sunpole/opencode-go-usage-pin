@@ -1,10 +1,11 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "go-usage-pin"
 name = "Go Usage Pin"
-version = "1.0.5"
+version = "1.1.0"
 contract = "1.22"
-description = "Pinned OpenCode Go limits bar with 10% threshold notifications"
+description = "Pinned provider usage limits bar (OpenCode Go, CommandCode, ChatGPT) with 10% threshold notifications"
 entry = "init.js"
+capabilities = ["server-rpc"]
 
 [[stores]]
 name = "visible"
@@ -16,4 +17,8 @@ scope = "global"
 
 [[stores]]
 name = "alerts"
+scope = "global"
+
+[[stores]]
+name = "selectedProvider"
 scope = "global"

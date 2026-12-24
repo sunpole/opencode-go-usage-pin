@@ -24,20 +24,23 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 
-if [ ! -f "$ROOT/gui/plugin.toml" ]; then
-    echo "gui/plugin.toml was not found next to this script. Run the script from a repository checkout." >&2
+if [ ! -f "$ROOT/gui/plugin.toml" ] || [ ! -f "$ROOT/src/server.mjs" ]; then
+    echo "gui/plugin.toml or src/server.mjs was not found next to this script. Run the script from a repository checkout." >&2
     exit 1
 fi
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
-cp -R "$ROOT/gui/." "$DEST/"
+cp -R "$ROOT/gui" "$DEST/gui"
+cp -R "$ROOT/src" "$DEST/src"
+cp "$ROOT/package.json" "$DEST/package.json"
 for extra in README.md CHANGELOG.md LICENSE CREDITS.md; do
     if [ -f "$ROOT/$extra" ]; then
-        cp "$ROOT/$extra" "$DEST/"
+        cp "$ROOT/$extra" "$DEST/$extra"
     fi
 done
 
-echo "Installed Go Usage Pin to $DEST"
-echo "Next: open (or reload) OpenCode Desktop, approve the updated plugin if asked, and check Settings -> Extensions -> Plugins."
+echo "Installed Go Usage Pin package to $DEST"
+echo "Next: open (or reload) OpenCode Desktop, approve the updated plugin (server-rpc capability) if asked, and check Settings -> Extensions -> Plugins."
 echo "If OpenCode Desktop was open while installing, it may need a restart to pick up the new folder."
+echo "Keep this folder out of opencode.jsonc plugins unless you want the server part (CommandCode/ChatGPT limits) loaded explicitly."
